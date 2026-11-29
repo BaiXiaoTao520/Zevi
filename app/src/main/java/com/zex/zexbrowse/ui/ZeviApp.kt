@@ -3854,6 +3854,11 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     // 网页文件选择：单/多选两个启动器，选中后回传给网页。
     // 关键：必须先把 content:// 复制成本地 file:// 再回传（原因见 copyUriToCacheForUpload）。
     var filePickerCallback by remember { mutableStateOf<((Array<Uri>?) -> Unit)?>(null) }
+    // 网页选择框 / 对话框：保存快照与结果回调，由底部面板渲染
+    var choicePrompt by remember { mutableStateOf<com.zex.zexbrowse.browser.ChoicePromptData?>(null) }
+    var choicePromptCallback by remember { mutableStateOf<((Set<Int>?) -> Unit)?>(null) }
+    var alertPrompt by remember { mutableStateOf<com.zex.zexbrowse.browser.AlertPromptData?>(null) }
+    var alertPromptCallback by remember { mutableStateOf<((Boolean, String?) -> Unit)?>(null) }
     val filePickerSingle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val callback = filePickerCallback; filePickerCallback = null
         if (callback != null) {
@@ -3924,6 +3929,16 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
         val mimes = (mimeTypes?.toList()?.takeIf { it.isNotEmpty() } ?: listOf("*/*")).toTypedArray()
         filePickerCallback = onResult
         if (multiple) filePickerMultiple.launch(mimes) else filePickerSingle.launch(mimes)
+    }
+    // 网页弹选择框（下拉/单选/复选）→ 底部面板列出选项，选完回传
+    viewModel.choicePromptHandler = { data, callback ->
+        choicePrompt = data
+        choicePromptCallback = callback
+    }
+    // 网页弹对话框（alert / confirm / prompt）→ 同样用底部面板，不弹系统对话框
+    viewModel.alertPromptHandler = { data, callback ->
+        alertPrompt = data
+        alertPromptCallback = callback
     }
     // 网页请求打开外部应用 → 按「跳转至外部 APP 权限」策略处理：始终拒绝直接拦截，始终允许直接跳转，否则弹窗询问
     viewModel.externalAppHandler = { uri ->
@@ -8433,6 +8448,21 @@ private fun AboutScreen(
         }
     }
 
+    choicePrompt?.let { data ->
+        ChoicePromptSheet(data = data) { picked ->
+            choicePrompt = null
+            choicePromptCallback?.invoke(picked)
+            choicePromptCallback = null
+        }
+    }
+    alertPrompt?.let { data ->
+        AlertPromptSheet(data = data) { ok, input ->
+            alertPrompt = null
+            alertPromptCallback?.invoke(ok, input)
+            alertPromptCallback = null
+        }
+    }
+
     if (showSponsors) {
         SponsorSheet(
             sponsors = sponsors,
@@ -8453,6 +8483,206 @@ private fun AboutScreen(
             text = { Text(content) },
             confirmButton = { TextButton(onClick = { message = null }) { Text(stringResource(R.string.s127)) } }
         )
+    }
+}
+
+/**
+ * 网页选择框：<select> 下拉、单选框、复选框组。
+ *
+ * 用底部面板而不是系统对话框：选项可能很多，面板内可以滚动，视觉上也和
+ * 应用里其它选择入口一致。单选点一下就生效，复选需要再点「确定」。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ChoicePromptSheet(
+    data: com.zex.zexbrowse.browser.ChoicePromptData,
+    onResult: (Set<Int>?) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var picked by remember(data) { mutableStateOf(data.selected) }
+    // 先播完收起动画再回调，否则面板会瞬间消失
+    val finish: (Set<Int>?) -> Unit = { result ->
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onResult(result)
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = { finish(null) },
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                stringResource(R.string.prompt_choice_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (data.labels.isEmpty()) {
+                Text(
+                    stringResource(R.string.prompt_choice_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxWidth().weight(1f, fill = false).heightIn(max = 380.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    itemsIndexed(data.labels) { index, label ->
+                        val isPicked = index in picked
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.medium)
+                                .background(
+                                    if (isPicked) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    else Color.Transparent
+                                )
+                                .clickable {
+                                    if (data.multiple) {
+                                        picked = if (isPicked) picked - index else picked + index
+                                    } else {
+                                        finish(setOf(index))
+                                    }
+                                }
+                                .padding(horizontal = 12.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                label,
+                                style = MaterialTheme.typography.bodyLarge,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isPicked) {
+                                Icon(
+                                    Icons.Rounded.CheckCircle,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (data.multiple) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(onClick = { finish(null) }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.s071))
+                    }
+                    Button(onClick = { finish(picked) }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.s127))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 网页对话框：alert / confirm / prompt。
+ *
+ * 同样走底部面板。纯提示只有一个「确定」；confirm 给取消 + 确定；
+ * prompt 多一个输入框，默认值来自网页。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AlertPromptSheet(
+    data: com.zex.zexbrowse.browser.AlertPromptData,
+    onResult: (Boolean, String?) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val isText = data.kind == com.zex.zexbrowse.browser.AlertPromptKind.TEXT
+    val needsConfirm = data.kind != com.zex.zexbrowse.browser.AlertPromptKind.ALERT
+    var input by remember(data) { mutableStateOf(data.inputDefault.orEmpty()) }
+    val finish: (Boolean, String?) -> Unit = { ok, text ->
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onResult(ok, text)
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = { finish(false, null) },
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Info,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    stringResource(R.string.prompt_alert_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(max = 320.dp).verticalScroll(rememberScrollState()).padding(14.dp)
+                ) {
+                    Text(data.message, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (isText) {
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = { input = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (needsConfirm) {
+                    OutlinedButton(onClick = { finish(false, null) }, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.s071))
+                    }
+                }
+                Button(
+                    onClick = { finish(true, if (isText) input else null) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.s127))
+                }
+            }
+        }
     }
 }
 

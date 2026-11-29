@@ -823,4 +823,7 @@
     <string name="time_minutes_ago">%1$d 分钟前</string>
     <string name="time_hours_ago">%1$d 小时前</string>
     <string name="time_days_ago">%1$d 天前</string>
+    <string name="prompt_choice_title">请选择</string>
+    <string name="prompt_choice_empty">这个选择框没有可选项</string>
+    <string name="prompt_alert_title">网页提示</string>
 </resources>
