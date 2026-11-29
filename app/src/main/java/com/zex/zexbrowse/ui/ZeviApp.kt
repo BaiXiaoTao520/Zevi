@@ -193,10 +193,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.key
@@ -243,6 +245,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -4378,6 +4381,15 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
         if (downloads.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text(stringResource(R.string.s139)) }
         } else {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val clock = produceState(System.currentTimeMillis(), lifecycleOwner) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        value = System.currentTimeMillis()
+                        kotlinx.coroutines.delay(1_000L)
+                    }
+                }
+            }
             LazyColumn(Modifier.fillMaxSize().padding(padding)) {
                 // 全选入口只在选择模式下出现：默认状态不占位置
                 if (selectionMode) {
@@ -4393,6 +4405,7 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 itemsIndexed(downloads, key = { _, item -> item.id }) { index, item ->
                     DownloadRecordCard(
                         item = item,
+                        clock = clock,
                         selected = item.id in selectedIds,
                         selectionMode = selectionMode,
                         onSelect = { selectedIds = selectedIds.toggle(item.id) },
@@ -4662,8 +4675,33 @@ private fun shareDownload(context: android.content.Context, item: DownloadEntity
     }
 }
 @OptIn(ExperimentalFoundationApi::class)
+/**
+ * 下载时间的展示规则。
+ *
+ * 一个月内用相对时间（刚刚 / N 分钟前 / N 小时前 / N 天前），一眼能判断新旧；
+ * 超过 30 天直接给「日期 + 时间」，因为「几个月前」既没法核对也无法排序。
+ */
+private fun formatDownloadTime(context: android.content.Context, millis: Long, nowMillis: Long): String {
+    if (millis <= 0L) return ""
+    val diff = (nowMillis - millis).coerceAtLeast(0L)
+    val minute = 60_000L
+    val hour = 60 * minute
+    val day = 24 * hour
+    return when {
+        diff < minute -> context.getString(R.string.time_just_now)
+        diff < hour -> context.getString(R.string.time_minutes_ago, (diff / minute).toInt())
+        diff < day -> context.getString(R.string.time_hours_ago, (diff / hour).toInt())
+        diff < 30 * day -> context.getString(R.string.time_days_ago, (diff / day).toInt())
+        else -> {
+            val date = android.text.format.DateFormat.getMediumDateFormat(context).format(java.util.Date(millis))
+            val time = android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date(millis))
+            "$date $time"
+        }
+    }
+}
+
 @Composable
-private fun DownloadRecordCard(item: DownloadEntity, selected: Boolean, selectionMode: Boolean, onSelect: () -> Unit, onCancel: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onViewLog: () -> Unit) {
+private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selected: Boolean, selectionMode: Boolean, onSelect: () -> Unit, onCancel: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onViewLog: () -> Unit) {
     val context = LocalContext.current
     val running = item.status == "queued" || item.status == "downloading"
     val paused = item.status == "paused"
@@ -4725,6 +4763,18 @@ private fun DownloadRecordCard(item: DownloadEntity, selected: Boolean, selectio
                         subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                // 下载时间：一个月内给相对时间，超过就换成具体日期与时间，
+                // 只写「几个月前」没法核对到底是哪一次
+                val createdText = formatDownloadTime(context, item.createdAt, clock.value)
+                if (createdText.isNotBlank()) {
+                    Text(
+                        createdText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -4948,7 +4998,7 @@ private fun SettingsScreen(
     val entries = remember(isDefaultBrowser, settings.cookiesEnabled, settings.clearOnExit, debugUnlocked, entryGeneral, entryLanguage, entryLanguageSub, entrySite, entryWebsiteSub, entryWebPerm, entryWebPermSub, entrySecurity, entryHistory, entryHistorySub, entryBookmarks, entryBookmarksSub, entryDefaultBrowser, entryDefaultBrowserSub, entryNetDiag, entryNetDiagSub, entryAbout, entryAboutSub, entryContact, entryContactSub, entryGeneralSub, entryPrivacy, entryAdBlock, settings.adBlockEnabled, entryNotification, entryNotificationSub, entryAdvanced, entryAdvancedSub) {
         listOfNotNull(
             SettingsEntryItem(entryGeneral, entryGeneralSub, Icons.Rounded.Tune, onGeneralSettings),
-            SettingsEntryItem(entryLanguage, entryLanguageSub, Icons.Rounded.Language, onLanguage),
+            SettingsEntryItem(entryLanguage, entryLanguageSub, Icons.Rounded.Public, onLanguage),
             SettingsEntryItem(entrySite, entryWebsiteSub, Icons.Rounded.Language, onSiteSettings),
             SettingsEntryItem(entryPrivacy, cookieSettingsSubtitle(context, settings), Icons.Rounded.PrivacyTip, onCookieSettings),
             SettingsEntryItem(entryWebPerm, entryWebPermSub, Icons.Rounded.Security, onWebPermissions),
@@ -6314,32 +6364,6 @@ private data class StorageStats(
 private fun File.sizeRecursively(): Long =
     if (!exists()) 0L else walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
-/**
- * 统计真实占用。
- *
- * 全部读自文件系统本身，不做估算：
- * - 缓存 = cacheDir；
- * - 下载文件 = filesDir/downloads（用户选外部目录时这部分不计入，那属于共享存储）；
- * - 应用数据 = filesDir 减去下载目录，再加上数据库目录；
- * - 设备容量取自 StatFs 的数据分区，与系统「存储」页口径一致。
- */
-private fun readStorageStats(context: android.content.Context): StorageStats {
-    val files = context.filesDir
-    val downloadsDir = File(files, "downloads")
-    val downloads = downloadsDir.sizeRecursively()
-    val databases = context.getDatabasePath("zexbrowse.db").parentFile?.sizeRecursively() ?: 0L
-    val appData = (files.sizeRecursively() - downloads).coerceAtLeast(0L) + databases
-    val cache = context.cacheDir.sizeRecursively()
-    val stat = runCatching { android.os.StatFs(files.absolutePath) }.getOrNull()
-    return StorageStats(
-        cache = cache,
-        downloads = downloads,
-        appData = appData,
-        deviceTotal = stat?.totalBytes ?: 0L,
-        deviceFree = stat?.availableBytes ?: 0L
-    )
-}
-
 /** 清理缓存目录 */
 private fun clearAppCache(context: android.content.Context) {
     context.cacheDir.listFiles()?.forEach { file ->
@@ -6353,9 +6377,9 @@ private fun formatSize(context: android.content.Context, bytes: Long): String =
 /**
  * 存储空间页。
  *
- * 三块内容：总占用（含占设备比例）、占用明细、清理动作。
- * 所有数字都来自 [readStorageStats] 的实时统计，清理后立即重算，
- * 不做「假装清了」的乐观更新。
+ * 打开后先做一次真实扫描：缓存、下载、其余数据三段分别统计，进度按段推进。
+ * 扫描期间不渲染清理按钮，扫完才出现，避免数字还没出来就让人去点。
+ * 所有数字都读自文件系统本身，清理后重新扫描，不做「假装清了」的乐观更新。
  */
 @Composable
 private fun StorageScreen(
@@ -6366,13 +6390,38 @@ private fun StorageScreen(
     val scope = rememberCoroutineScope()
     var stats by remember { mutableStateOf<StorageStats?>(null) }
     var scanning by remember { mutableStateOf(true) }
+    var progress by remember { mutableStateOf(0f) }
+    var step by remember { mutableStateOf(0) }
     var showClearConfirmation by remember { mutableStateOf(false) }
 
+    // 真实扫描：缓存、下载、其余数据三段分别统计，每段结束才推进进度。
+    // 不做「假装转两秒」的假动画——进度条走到哪，就说明真扫到了哪。
     val refresh: () -> Unit = {
         scope.launch {
             scanning = true
-            val next = withContext(Dispatchers.IO) { readStorageStats(context) }
-            stats = next
+            stats = null
+            progress = 0f
+            step = 0
+            val cache = withContext(Dispatchers.IO) { context.cacheDir.sizeRecursively() }
+            progress = 1f / 3f
+            step = 1
+            val downloads = withContext(Dispatchers.IO) { File(context.filesDir, "downloads").sizeRecursively() }
+            progress = 2f / 3f
+            step = 2
+            val appData = withContext(Dispatchers.IO) {
+                val databases = context.getDatabasePath("zexbrowse.db").parentFile?.sizeRecursively() ?: 0L
+                (context.filesDir.sizeRecursively() - downloads).coerceAtLeast(0L) + databases
+            }
+            progress = 1f
+            step = 3
+            val stat = runCatching { android.os.StatFs(context.filesDir.absolutePath) }.getOrNull()
+            stats = StorageStats(
+                cache = cache,
+                downloads = downloads,
+                appData = appData,
+                deviceTotal = stat?.totalBytes ?: 0L,
+                deviceFree = stat?.availableBytes ?: 0L
+            )
             scanning = false
         }
     }
@@ -6390,104 +6439,176 @@ private fun StorageScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             val current = stats
-            // 总览卡：一个数字回答「占了多少」，下面小字给比例与设备容量
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.extraLarge,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
-            ) {
-                Column(Modifier.fillMaxWidth().padding(20.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            modifier = Modifier.size(44.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+            if (scanning || current == null) {
+                // 扫描期间只留这一张卡：数字还没出来，先给进度与当前阶段，
+                // 两个清理按钮在这段时间整体不渲染，避免点了却在扫半截
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                modifier = Modifier.size(44.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    stringResource(R.string.storage_scan_title),
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    stringResource(
+                                        when (step) {
+                                            0 -> R.string.storage_scan_cache
+                                            1 -> R.string.storage_scan_downloads
+                                            2 -> R.string.storage_scan_data
+                                            else -> R.string.storage_scan_finishing
+                                        }
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
                         }
-                        Spacer(Modifier.width(14.dp))
-                        Text(stringResource(R.string.storage_app_used), style = MaterialTheme.typography.titleSmall)
-                    }
-                    Spacer(Modifier.height(16.dp))
-                    Text(
-                        if (current == null) stringResource(R.string.storage_scanning) else formatSize(context, current.appUsed),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        if (current == null || current.deviceTotal <= 0L) {
-                            stringResource(R.string.storage_scanning)
-                        } else {
-                            stringResource(R.string.storage_ratio, formatPercent(current.appUsed, current.deviceTotal))
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (current != null && current.deviceTotal > 0L) {
-                        Spacer(Modifier.height(12.dp))
+                        Spacer(Modifier.height(18.dp))
                         LinearProgressIndicator(
-                            progress = { (current.appUsed.toFloat() / current.deviceTotal).coerceIn(0f, 1f) },
+                            progress = { progress.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            stringResource(
-                                R.string.storage_device,
-                                formatSize(context, current.deviceTotal),
-                                formatSize(context, current.deviceFree)
-                            ),
+                            "${(progress * 100).toInt()}%",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-            }
-            // 明细卡：三行等权信息，用分隔线区隔
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    Text(
-                        stringResource(R.string.storage_breakdown),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp)
-                    )
-                    StorageRow(stringResource(R.string.storage_cache), current?.let { formatSize(context, it.cache) })
-                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    StorageRow(stringResource(R.string.storage_downloads), current?.let { formatSize(context, it.downloads) })
-                    HorizontalDivider(modifier = Modifier.padding(start = 16.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                    StorageRow(stringResource(R.string.storage_app_data), current?.let { formatSize(context, it.appData) })
-                    Spacer(Modifier.height(6.dp))
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Button(
-                onClick = {
-                    scope.launch {
-                        withContext(Dispatchers.IO) { clearAppCache(context) }
-                        Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
-                        val next = withContext(Dispatchers.IO) { readStorageStats(context) }
-                        stats = next
+            } else {
+                // 总览卡：一个数字回答「占了多少」，下面小字给比例与设备容量
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                modifier = Modifier.size(44.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = MaterialTheme.shapes.medium
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Default.Storage, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                                }
+                            }
+                            Spacer(Modifier.width(14.dp))
+                            Text(stringResource(R.string.storage_app_used), style = MaterialTheme.typography.titleSmall)
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            formatSize(context, current.appUsed),
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            if (current.deviceTotal <= 0L) {
+                                stringResource(R.string.storage_scanning)
+                            } else {
+                                stringResource(R.string.storage_ratio, formatPercent(current.appUsed, current.deviceTotal))
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (current.deviceTotal > 0L) {
+                            Spacer(Modifier.height(12.dp))
+                            LinearProgressIndicator(
+                                progress = { (current.appUsed.toFloat() / current.deviceTotal).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            Text(
+                                stringResource(
+                                    R.string.storage_device,
+                                    formatSize(context, current.deviceTotal),
+                                    formatSize(context, current.deviceFree)
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
-                },
-                enabled = !scanning,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(stringResource(R.string.storage_clear_cache))
-            }
-            OutlinedButton(
-                onClick = { showClearConfirmation = true },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.storage_clear_all))
+                }
+                // 明细卡：每行带一个彩色图标块，比三行纯文字更容易分辨
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Text(
+                            stringResource(R.string.storage_breakdown),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, top = 14.dp, bottom = 6.dp)
+                        )
+                        StorageRow(
+                            label = stringResource(R.string.storage_cache),
+                            value = formatSize(context, current.cache),
+                            icon = Icons.Rounded.Folder,
+                            container = MaterialTheme.colorScheme.tertiaryContainer,
+                            content = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 68.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        StorageRow(
+                            label = stringResource(R.string.storage_downloads),
+                            value = formatSize(context, current.downloads),
+                            icon = Icons.Default.Download,
+                            container = MaterialTheme.colorScheme.primaryContainer,
+                            content = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        HorizontalDivider(modifier = Modifier.padding(start = 68.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                        StorageRow(
+                            label = stringResource(R.string.storage_app_data),
+                            value = formatSize(context, current.appData),
+                            icon = Icons.Default.Storage,
+                            container = MaterialTheme.colorScheme.secondaryContainer,
+                            content = MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                Button(
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { clearAppCache(context) }
+                            Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
+                            refresh()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.storage_clear_cache))
+                }
+                OutlinedButton(
+                    onClick = { showClearConfirmation = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.storage_clear_all))
+                }
             }
         }
     }
@@ -6500,13 +6621,29 @@ private fun StorageScreen(
     }
 }
 
-/** 明细行：左侧名称、右侧大小，大小未统计完时显示占位 */
+/** 明细行：彩色图标块 + 名称 + 大小 */
 @Composable
-private fun StorageRow(label: String, value: String?) {
+private fun StorageRow(
+    label: String,
+    value: String?,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    container: androidx.compose.ui.graphics.Color,
+    content: androidx.compose.ui.graphics.Color
+) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Surface(
+            modifier = Modifier.size(36.dp),
+            color = container,
+            shape = MaterialTheme.shapes.small
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = content, modifier = Modifier.size(18.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Text(
             value ?: stringResource(R.string.storage_scanning),
@@ -8421,8 +8558,17 @@ private fun SponsorSheet(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                OutlinedButton(onClick = onRefresh, enabled = !loading, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.s112))
+                // 刷新时按钮原地换成转圈，不再整块面板切回加载态，避免闪一下
+                OutlinedButton(onClick = onRefresh, modifier = Modifier.weight(1f)) {
+                    if (loading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Text(stringResource(R.string.s112))
+                    }
                 }
                 Button(onClick = dismiss, modifier = Modifier.weight(1f)) {
                     Text(stringResource(R.string.s079))

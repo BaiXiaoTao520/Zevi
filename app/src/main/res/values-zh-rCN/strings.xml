@@ -819,4 +819,13 @@
     <string name="sponsors_unavailable">未配置爱发电凭证，无法获取赞助名单</string>
     <string name="sponsors_amount">累计赞助 %1$s 元</string>
     <string name="sponsors_loading">正在加载爱发电赞助者数据…</string>
+    <string name="storage_scan_title">正在扫描存储空间</string>
+    <string name="storage_scan_cache">正在统计应用缓存…</string>
+    <string name="storage_scan_downloads">正在统计下载文件…</string>
+    <string name="storage_scan_data">正在统计应用数据…</string>
+    <string name="storage_scan_finishing">正在读取设备容量…</string>
+    <string name="time_just_now">刚刚</string>
+    <string name="time_minutes_ago">%1$d 分钟前</string>
+    <string name="time_hours_ago">%1$d 小时前</string>
+    <string name="time_days_ago">%1$d 天前</string>
 </resources>
