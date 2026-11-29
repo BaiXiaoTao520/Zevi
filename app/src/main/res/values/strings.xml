@@ -826,4 +826,10 @@
     <string name="prompt_choice_title">请选择</string>
     <string name="prompt_choice_empty">这个选择框没有可选项</string>
     <string name="prompt_alert_title">网页提示</string>
+    <string name="toolbox_title">工具箱</string>
+    <string name="menu_copy_link">复制链接</string>
+    <string name="menu_open_in_new_tab">在新标签页打开</string>
+    <string name="menu_cut">剪切</string>
+    <string name="menu_unselect">取消选择</string>
+    <string name="menu_delete">删除</string>
 </resources>

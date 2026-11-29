@@ -131,6 +131,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 界面层注入：网站请求读取剪贴板时回调。参数：发起请求的站点、结果回调（true=允许，false=拒绝）。
     // 是否先询问用户由界面层根据用户的剪贴板读取策略决定，本层只负责转发与返回结果。
     var clipboardReadHandler: ((String, (Boolean) -> Unit) -> Unit)? = null
+    // 界面层注入：长按链接时回调。参数：链接地址、链接文字（可能为空）、来源标签是否无痕。
+    // 长按普通文本走 SelectionActionDelegate，不经过这里。
+    var linkMenuHandler: ((String, String?, Boolean) -> Unit)? = null
+    // 界面层注入：网页文本被选中时回调。参数：可执行的动作 id 列表、执行回调。
+    // 动作 id 为 SelectionActionDelegate.ACTION_*，由界面层决定显示哪几项。
+    var selectionActionHandler: ((List<String>, (String) -> Unit) -> Unit)? = null
+    // 界面层注入：网页收回选择（滚动、点空白）时回调，用于收起操作面板。
+    var selectionHideHandler: (() -> Unit)? = null
     // 界面层注入：网页请求麦克风等媒体权限时回调。参数：发起请求的站点、可用的音频设备、结果回调。
     // 是否询问用户由界面层根据用户的麦克风策略决定，本层只负责转发与返回结果。
     var mediaPermissionHandler: ((String, Array<out GeckoSession.PermissionDelegate.MediaSource>, GeckoSession.PermissionDelegate.MediaCallback) -> Unit)? = null
@@ -152,9 +160,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 否则在 open() 后立即 loadUri 会因会话尚未附加而被丢弃（表现为空白新标签）
     private val pendingInitialLoads = HashMap<String, String>()
     private val pendingLoadAttempts = HashMap<String, Int>()
+    private val pendingLoadCallbacks = HashMap<String, Runnable>()
     // 已把会话挂到 GeckoView 上的标签 id。
     // 未挂载前 loadUri 会被静默丢弃，load() 据此决定「立即加载」还是「先入队等挂载」。
-    private val attachedSessions = HashSet<String>()
+    // Missing means never attached; false means detached after an earlier attachment.
+    private val sessionAttachments = HashMap<String, Boolean>()
     // 记录「地址是下载直链、未能加载成页面」的标签对应的下载网址。
     // 这类标签会话停在 about:blank，刷新无意义；改为用工具栏刷新按钮手动重新触发下载弹窗。
     private val pendingDownloads = HashMap<String, String>()
@@ -240,8 +250,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (initialUrl != null) {
             pendingInitialLoads[id] = normalize(initialUrl)
             android.util.Log.d("ZexIntent", "newTab initial url=${pendingInitialLoads[id]} id=$id")
-            // 首次尝试由挂载回调触发；这里再排一次，防止回调缺失
-            mainHandler.postDelayed({ onSessionAttached(id) }, 0)
+            // Queue the first attempt even if the attachment callback has not arrived.
+            schedulePendingLoad(id)
         }
         return session
     }
@@ -263,7 +273,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (pendingInitialLoads.containsKey(tab.id)) return false
         // 复用新标签的首次加载链路：视图可能尚未就绪，交由 pendingInitialLoads 重试确保生效
         pendingInitialLoads[tab.id] = normalize(url)
-        mainHandler.postDelayed({ onSessionAttached(tab.id) }, 0)
+        schedulePendingLoad(tab.id)
         return true
     }
 
@@ -275,21 +285,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } ?: return false
         _selectedId.value = blankIncognito.id
         cancelPendingFailure(blankIncognito.id)
-        if (attachedSessions.contains(blankIncognito.id)) {
+        if (sessionAttachments[blankIncognito.id] == true) {
             runCatching { blankIncognito.session.loadUri(target) }
         } else {
             pendingInitialLoads[blankIncognito.id] = target
             pendingLoadAttempts.remove(blankIncognito.id)
-            mainHandler.postDelayed({ onSessionAttached(blankIncognito.id) }, 0)
+            schedulePendingLoad(blankIncognito.id)
         }
         return true
     }
 
     // GeckoView 视图挂载完会话后调用；此时 loadUri 才能可靠生效。
-    // 仅在尚未开始尝试时触发，后续交给内部重试链，避免重复触发导致重复加载。
     fun onSessionAttached(id: String) {
-        attachedSessions.add(id)
-        if (pendingInitialLoads.containsKey(id) && (pendingLoadAttempts[id] ?: 0) == 0) loadPending(id)
+        val wasAttached = sessionAttachments.put(id, true)
+        if (id !in pendingInitialLoads) return
+        if (wasAttached == false) {
+            // A rebuilt view can start a fresh attempt immediately.
+            cancelPendingLoadCallback(id)
+            pendingLoadAttempts.remove(id)
+            loadPending(id)
+        } else if (wasAttached == null && id !in pendingLoadCallbacks) {
+            loadPending(id)
+        }
     }
 
     /**
@@ -300,7 +317,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 在真正挂载完成前又被静默丢弃，重新变成空白页。
      */
     fun onSessionDetached(id: String) {
-        attachedSessions.remove(id)
+        sessionAttachments.replace(id, false)
     }
 
     // 外部链接的待加载地址需重试：视图刚挂载时 display 可能尚未就绪，
@@ -313,14 +330,39 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 表现为「打开了浏览器页却是空白标签」。只在真正的 http(s) 页面开始加载时才停止重试。
         if (tab == null) { clearPending(id); return }
         val attempt = (pendingLoadAttempts[id] ?: 0) + 1
-        if (attempt > MaxPendingLoadAttempts) { clearPending(id); return }
+        if (attempt > MaxPendingLoadAttempts) {
+            // 重试链跑完仍未开始加载：不能把用户留在空白页。
+            // 地址还是 about: 说明这次导航根本没落地，转成错误页给出重试入口。
+            // errorCode 传 0 走通用文案——这里拿不到真实的网络错误码，不臆造。
+            val stillBlank = tab.url.isBlank() || tab.url.startsWith("about:")
+            if (stillBlank && !tab.failed) {
+                update(id) { it.copy(failed = true, failedUrl = target, errorCode = 0, errorCategory = 0) }
+            }
+            clearPending(id)
+            return
+        }
         pendingLoadAttempts[id] = attempt
         android.util.Log.d("ZexIntent", "loadPending id=$id attempt=$attempt url=$target")
         runCatching { tab.session.loadUri(target) }
-        mainHandler.postDelayed({ loadPending(id) }, PendingLoadRetryMillis)
+        if (id in pendingInitialLoads) schedulePendingLoad(id, PendingLoadRetryMillis)
+    }
+
+    private fun schedulePendingLoad(id: String, delayMillis: Long = 0L) {
+        cancelPendingLoadCallback(id)
+        val callback = Runnable {
+            pendingLoadCallbacks.remove(id)
+            loadPending(id)
+        }
+        pendingLoadCallbacks[id] = callback
+        mainHandler.postDelayed(callback, delayMillis)
+    }
+
+    private fun cancelPendingLoadCallback(id: String) {
+        pendingLoadCallbacks.remove(id)?.let { mainHandler.removeCallbacks(it) }
     }
 
     private fun clearPending(id: String) {
+        cancelPendingLoadCallback(id)
         pendingInitialLoads.remove(id)
         pendingLoadAttempts.remove(id)
     }
@@ -473,6 +515,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 clearPending(id)
                 notifyExternalDownload(response.uri)
             }
+
+            /**
+             * 长按链接/图片/媒体时触发。
+             *
+             * 只处理带链接的情况：长按纯文本由 SelectionActionDelegate 负责，
+             * 两者同时弹面板会互相盖住。
+             */
+            override fun onContextMenu(
+                session: GeckoSession,
+                screenX: Int,
+                screenY: Int,
+                element: GeckoSession.ContentDelegate.ContextElement
+            ) {
+                val link = element.linkUri?.takeIf { it.isNotBlank() } ?: return
+                val handler = linkMenuHandler ?: return
+                handler(link, element.linkText?.takeIf { it.isNotBlank() } ?: element.title, incognito)
+            }
         })
         session.setPromptDelegate(object : GeckoSession.PromptDelegate {
             // 网页触发文件选择（如上传图片/视频）时，交由界面层拉起系统文件选择器，选择完成后回传给网页。
@@ -621,6 +680,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return result
             }
+
+            /**
+             * 网页里有文本被选中（或输入框光标被点开）时触发。
+             *
+             * 这个版本的回调不再传动作数组，改为从 selection.availableActions 里读；
+             * 执行动作同样走 selection.execute(id)。没有界面层接手时主动 hide，
+             * 否则 Gecko 会一直等着，下一次选择不会再次回调。
+             */
+            override fun onShowActionRequest(
+                session: GeckoSession,
+                selection: GeckoSession.SelectionActionDelegate.Selection
+            ) {
+                val actions = selection.availableActions.toList()
+                val handler = selectionActionHandler
+                if (handler == null || actions.isEmpty()) {
+                    runCatching { selection.hide() }
+                    return
+                }
+                handler(actions) { action -> runCatching { selection.execute(action) } }
+            }
+
+            /** 网页收回选择（滚动、点击别处、选择变化）时收起面板 */
+            override fun onHideAction(session: GeckoSession, reason: Int) {
+                selectionHideHandler?.invoke()
+            }
         })
         session.setPermissionDelegate(object : GeckoSession.PermissionDelegate {
             // 网页发起麦克风/摄像头等媒体请求时触发，转发给界面层去申请系统运行时权限
@@ -660,8 +744,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     // 断网时会把 900ms 的确认延迟不断往后推，最坏要 8 秒以上才弹出错误页，
                     // 用户看到的就是「页面一直空白，没有报错页」。
                     // 与 onLoadRequest 一样精确匹配 URL，避免清除另一个待加载地址。
-                    if (uri != null && pendingInitialLoads[id] == uri) clearPending(id)
-                    scheduleFailure(id, uri, error.code, error.category)
+                    // uri 可能为 null（DNS 直接失败等）：此时无法与待加载地址比对，
+                    // 但只要还有待加载项，这次失败就属于它。不清掉的话重试链会继续，
+                    // 每次失败都把 900ms 的确认计时重置，错误页永远不出现，
+                    // 用户看到的就是「一直空白，没有报错页」。
+                    val pendingTarget = pendingInitialLoads[id]
+                    if (pendingTarget != null && (uri == null || uri == pendingTarget)) clearPending(id)
+                    scheduleFailure(id, uri ?: pendingTarget, error.code, error.category)
                 }
                 return null
             }
@@ -763,7 +852,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun close(id: String) {
         clearPending(id)
         riskyNavigationGate.dismiss(id)
-        attachedSessions.remove(id)
+        sessionAttachments.remove(id)
         cancelPendingFailure(id)
         pendingDownloads.remove(id)
         blockedExternalUris.remove(id)
@@ -784,7 +873,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun closeAllNormal() {
         _tabs.value.filter { !it.incognito }.forEach { tab ->
             riskyNavigationGate.dismiss(tab.id)
-            attachedSessions.remove(tab.id)
+            sessionAttachments.remove(tab.id)
             confirmedSearchHosts.remove(tab.id)
             runCatching { tab.session.close() }
         }
@@ -794,7 +883,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun closeAllIncognito() {
         _tabs.value.filter { it.incognito }.forEach { tab ->
             riskyNavigationGate.dismiss(tab.id)
-            attachedSessions.remove(tab.id)
+            sessionAttachments.remove(tab.id)
             confirmedSearchHosts.remove(tab.id)
             runCatching { tab.session.close() }
         }
@@ -814,7 +903,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         incognitoTabs.forEach { tab ->
             riskyNavigationGate.dismiss(tab.id)
-            attachedSessions.remove(tab.id)
+            sessionAttachments.remove(tab.id)
             confirmedSearchHosts.remove(tab.id)
             runCatching { tab.session.close() }
         }
@@ -1033,7 +1122,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(restrictedEngine = null, beforeRestrictedUrl = "", fakeSite = null)
             } else it
         }
-        if (attachedSessions.contains(targetTab.id)) {
+        if (sessionAttachments[targetTab.id] == true) {
             // Stop any earlier retry from replacing this explicit navigation.
             clearPending(targetTab.id)
             runCatching { targetTab.session.loadUri(target) }
@@ -1042,7 +1131,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 视图尚未挂载：交给待加载重试链，它会在 onPageStart 后自行停止
         pendingInitialLoads[targetTab.id] = target
         pendingLoadAttempts.remove(targetTab.id)
-        mainHandler.postDelayed({ onSessionAttached(targetTab.id) }, 0)
+        schedulePendingLoad(targetTab.id)
     }
     /** Home searches use a normal blank tab or create a new normal tab. */
     fun loadFromHome(input: String) {

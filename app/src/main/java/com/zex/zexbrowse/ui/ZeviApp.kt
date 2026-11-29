@@ -55,6 +55,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -74,6 +75,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
@@ -85,7 +87,11 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.BookmarkRemove
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -1477,6 +1483,10 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         scaleX = 1f
                         scaleY = 1f
                         shadowElevation = 0f
+                        // 圆角随滑动张开：直角在滑走时边缘过于锐利，
+                        // 收一点圆角后与系统手势的观感更接近；回弹时进度归零，圆角同步收回。
+                        clip = progress > 0f
+                        shape = RoundedCornerShape(CornerSize(28.dp.toPx() * progress))
                     }.drawWithContent {
                         drawContent()
                         drawRect(Color.Black.copy(alpha = 0.12f * backProgress.value))
@@ -3816,11 +3826,291 @@ private fun BookmarkDialog(initial: QuickSite? = null, onSubmit: (QuickSite) -> 
     }
 }
 
+/**
+ * 工具箱里的单个卡片。
+ *
+ * 用「图标 + 文字」的方块而不是列表行：底部面板一屏能放九个入口，
+ * 比原来那条横向工具栏更好点，也不至于把常用动作藏进二级菜单。
+ */
+@Composable
+private fun ToolboxCard(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    badge: String? = null,
+    onClick: () -> Unit
+) {
+    val tint = if (enabled) MaterialTheme.colorScheme.onSurface
+    else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(vertical = 14.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box {
+                Icon(icon, null, modifier = Modifier.size(24.dp), tint = tint)
+                if (badge != null) {
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-10).dp),
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Text(
+                            badge,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                label,
+                style = MaterialTheme.typography.labelMedium,
+                color = tint,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+/**
+ * 工具箱面板：原先常驻底部的工具栏整体收进这里。
+ *
+ * 三列卡片，一行三个；后退/前进不可用时整块置灰而不是隐藏，
+ * 位置固定，用户不用每次重新找。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowserToolboxSheet(
+    canGoBack: Boolean,
+    canGoForward: Boolean,
+    loading: Boolean,
+    tabCount: Int,
+    bookmarked: Boolean,
+    desktopMode: Boolean,
+    onBack: () -> Unit,
+    onForward: () -> Unit,
+    onReload: () -> Unit,
+    onStop: () -> Unit,
+    onNewTab: () -> Unit,
+    onTabs: () -> Unit,
+    onToggleDesktop: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onDownloads: () -> Unit,
+    onSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // 先播收起动画再执行动作：动作大多会切换页面，反过来会让面板停在屏幕上
+    val run: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+            action()
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                stringResource(R.string.toolbox_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 4.dp, bottom = 2.dp)
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxCard(stringResource(R.string.action_back), Icons.Default.ArrowBack, Modifier.weight(1f), enabled = canGoBack) { run(onBack) }
+                ToolboxCard(stringResource(R.string.action_forward), Icons.Default.ArrowForward, Modifier.weight(1f), enabled = canGoForward) { run(onForward) }
+                if (loading) {
+                    ToolboxCard(stringResource(R.string.action_stop_loading), Icons.Default.Close, Modifier.weight(1f)) { run(onStop) }
+                } else {
+                    ToolboxCard(stringResource(R.string.s112), Icons.Default.Refresh, Modifier.weight(1f)) { run(onReload) }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxCard(stringResource(R.string.s113), Icons.Default.Add, Modifier.weight(1f)) { run(onNewTab) }
+                ToolboxCard(stringResource(R.string.s114), Icons.Default.Tab, Modifier.weight(1f), badge = tabCount.toString()) { run(onTabs) }
+                ToolboxCard(stringResource(R.string.s116), Icons.Default.Computer, Modifier.weight(1f), badge = if (desktopMode) "✓" else null) { run(onToggleDesktop) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxCard(
+                    stringResource(if (bookmarked) R.string.s099 else R.string.s097),
+                    if (bookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
+                    Modifier.weight(1f)
+                ) { run(onToggleBookmark) }
+                ToolboxCard(stringResource(R.string.s117), Icons.Default.Download, Modifier.weight(1f)) { run(onDownloads) }
+                ToolboxCard(stringResource(R.string.s118), Icons.Default.Settings, Modifier.weight(1f)) { run(onSettings) }
+            }
+        }
+    }
+}
+
+/**
+ * 长按链接的菜单：复制链接、下载链接、在新标签页打开。
+ *
+ * 只做这三项：Firefox 那套还有分享、添加到主屏幕等，这里没有对应能力，
+ * 摆出来点了没反应比不摆更糟。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LinkMenuSheet(
+    uri: String,
+    text: String?,
+    onCopy: () -> Unit,
+    onDownload: () -> Unit,
+    onOpenInNewTab: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val run: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+            action()
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // 标题区：链接文字优先，没有就显示域名，再没有才显示完整地址
+            Column(Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                Text(
+                    text?.takeIf { it.isNotBlank() } ?: Uri.parse(uri).host ?: uri,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    uri,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            MenuRow(stringResource(R.string.menu_copy_link), Icons.Default.ContentCopy) { run(onCopy) }
+            MenuRow(stringResource(R.string.s155), Icons.Default.Download) { run(onDownload) }
+            MenuRow(stringResource(R.string.menu_open_in_new_tab), Icons.Default.OpenInNew) { run(onOpenInNewTab) }
+        }
+    }
+}
+
+/** 文本选择操作面板：动作项由 Gecko 的 availableActions 决定，这里只负责显示 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SelectionMenuSheet(
+    actions: List<String>,
+    onAction: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val run: (String) -> Unit = { action ->
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+            onAction(action)
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            actions.forEach { action ->
+                val spec = selectionActionSpec(action) ?: return@forEach
+                MenuRow(spec.first, spec.second) { run(action) }
+            }
+        }
+    }
+}
+
+/** 选择动作 id → 文案与图标；未列出的动作不展示，避免出现看不懂的条目 */
+@Composable
+private fun selectionActionSpec(action: String): Pair<String, androidx.compose.ui.graphics.vector.ImageVector>? = when (action) {
+    GeckoSession.SelectionActionDelegate.ACTION_COPY -> stringResource(R.string.s252) to Icons.Default.ContentCopy
+    GeckoSession.SelectionActionDelegate.ACTION_CUT -> stringResource(R.string.menu_cut) to Icons.Default.ContentCut
+    GeckoSession.SelectionActionDelegate.ACTION_PASTE -> stringResource(R.string.s253) to Icons.Default.ContentPaste
+    GeckoSession.SelectionActionDelegate.ACTION_SELECT_ALL -> stringResource(R.string.s141) to Icons.Default.SelectAll
+    GeckoSession.SelectionActionDelegate.ACTION_UNSELECT -> stringResource(R.string.menu_unselect) to Icons.Default.Close
+    GeckoSession.SelectionActionDelegate.ACTION_DELETE -> stringResource(R.string.menu_delete) to Icons.Default.Delete
+    else -> null
+}
+
+/** 面板里的一行动作 */
+@Composable
+private fun MenuRow(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, modifier = Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+    }
+}
+
 @Composable
 private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings, settingsStore: SettingsStore, onTabs: (Boolean) -> Unit, onDownloads: () -> Unit, onSettings: () -> Unit, onIncognitoHome: () -> Unit, onAllTabsClosed: () -> Unit, onReturnHomeImmediately: () -> Unit) {
     val tabs by viewModel.tabs.collectAsState()
     val selectedId by viewModel.selectedId.collectAsState()
     val selectedTab = tabs.firstOrNull { it.id == selectedId }
+    // 选中的标签被移除后，selectedId 可能短暂指向已不存在的 id。
+    // 不兜底的话浏览器页会停在「有标签但没内容」的状态，看起来就是一张空白页。
+    LaunchedEffect(tabs, selectedId) {
+        if (tabs.isNotEmpty() && selectedTab == null) viewModel.select(tabs.last().id)
+    }
     // 标签被全部关掉后不再自动补空白 about 标签，这里直接退回首页。
     // 首次进入时没有标签或标签从非空变为空时，都返回首页。
     var previousTabCount by remember { mutableStateOf<Int?>(null) }
@@ -3830,7 +4120,6 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
         if (tabs.isEmpty() && (previous == null || previous > 0)) onAllTabsClosed()
     }
     // 只展示与当前标签同类型的标签，避免无痕与普通标签在同一列混合
-    val visibleTabs = tabs.filter { it.incognito == (selectedTab?.incognito ?: false) }
     var input by remember(selectedTab?.id) { mutableStateOf(selectedTab?.url.orEmpty()) }
     var inputFocused by remember { mutableStateOf(false) }
     // 地址栏在根坐标系中的纵向范围：点中它时保留焦点，否则才收起
@@ -3843,7 +4132,8 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     var hashResult by remember { mutableStateOf<String?>(null) }
     var selectedFileName by remember { mutableStateOf("") }
     var showNewTabDialog by remember { mutableStateOf(false) }
-    var showBrowserMenu by remember { mutableStateOf(false) }
+    // 工具箱面板：原底部工具栏的全部入口都收在这里
+    var showToolbox by remember { mutableStateOf(false) }
     val riskySiteWarnings by viewModel.riskySiteWarnings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3859,6 +4149,9 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     // 网页选择框 / 对话框：保存快照与结果回调，由底部面板渲染
     var choicePrompt by remember(viewModel) { mutableStateOf<Pair<ChoicePromptData, (Set<Int>?) -> Unit>?>(null) }
     var alertPrompt by remember(viewModel) { mutableStateOf<Pair<AlertPromptData, (Boolean, String?) -> Unit>?>(null) }
+    // 长按链接 / 文本选择：与选择框同一套「快照 + 回调」模式，避免回调丢失
+    var linkMenu by remember(viewModel) { mutableStateOf<Triple<String, String?, Boolean>?>(null) }
+    var selectionMenu by remember(viewModel) { mutableStateOf<Pair<List<String>, (String) -> Unit>?>(null) }
     fun finishChoice(picked: Set<Int>?) {
         val callback = choicePrompt?.second
         choicePrompt = null
@@ -3927,7 +4220,6 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                 Toast.makeText(context, context.getString(R.string.toast_bookmark_added), Toast.LENGTH_SHORT).show()
             }
         }
-        showBrowserMenu = false
     }
 
     viewModel.onExternalDownload = { url -> scope.launch { downloadUrl = url } }
@@ -3949,13 +4241,28 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
             finishAlert(false, null)
             alertPrompt = data to callback
         }
+        val linkHandler: (String, String?, Boolean) -> Unit = { uri, text, incognito ->
+            linkMenu = Triple(uri, text, incognito)
+        }
+        val selectionHandler: (List<String>, (String) -> Unit) -> Unit = { actions, run ->
+            selectionMenu = actions to run
+        }
+        val selectionHide: () -> Unit = { selectionMenu = null }
         viewModel.choicePromptHandler = choiceHandler
         viewModel.alertPromptHandler = alertHandler
+        viewModel.linkMenuHandler = linkHandler
+        viewModel.selectionActionHandler = selectionHandler
+        viewModel.selectionHideHandler = selectionHide
         onDispose {
             if (viewModel.choicePromptHandler === choiceHandler) viewModel.choicePromptHandler = null
             if (viewModel.alertPromptHandler === alertHandler) viewModel.alertPromptHandler = null
+            if (viewModel.linkMenuHandler === linkHandler) viewModel.linkMenuHandler = null
+            if (viewModel.selectionActionHandler === selectionHandler) viewModel.selectionActionHandler = null
+            if (viewModel.selectionHideHandler === selectionHide) viewModel.selectionHideHandler = null
             finishChoice(null)
             finishAlert(false, null)
+            linkMenu = null
+            selectionMenu = null
         }
     }
     // 网页请求打开外部应用 → 按「跳转至外部 APP 权限」策略处理：始终拒绝直接拦截，始终允许直接跳转，否则弹窗询问
@@ -3997,10 +4304,12 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                 // 否则截图里会出现「深色状态栏 + 浅紫工具栏」的断层
                 Spacer(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
                     .background(if (incognitoActive) IncognitoTopBarColor else Color.Transparent))
-                Box(
+                Row(
                     Modifier.fillMaxWidth()
                         .background(if (incognitoActive) IncognitoTopBarColor else Color.Transparent)
-                        .padding(horizontal = 10.dp)
+                        // 右侧只留 4dp：三个点按钮自身有 12dp 内边距，
+                        // 视觉上仍与地址栏边缘对齐，同时把宽度让给搜索框
+                        .padding(start = 10.dp, end = 4.dp)
                         // 底部留白：地址栏不要贴着网页/加载条，给一条呼吸缝。
                         // 固定 dp 而不是随加载状态变化，所以不会上下跳。
                         .padding(bottom = 6.dp)
@@ -4009,9 +4318,11 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                             val pos = coords.positionInRoot()
                             barTop = pos.y
                             barBottom = pos.y + coords.size.height
-                        }
+                        },
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     AddressInput(
+                        modifier = Modifier.weight(1f),
                         value = input,
                         onValueChange = { input = it },
                         onSubmit = { viewModel.load(input) },
@@ -4034,52 +4345,14 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                             }
                         }
                     )
+                    // 工具栏全部收进这个入口：底部不再常驻一排按钮，
+                    // 网页可视高度整块让出来，操作集中在一个面板里
+                    IconButton(onClick = { showToolbox = true }) {
+                        Icon(Icons.Default.MoreVert, stringResource(R.string.toolbox_title))
+                    }
                 }
             }
         },
-        bottomBar = {
-            // 无痕时把导航栏（手势条）那条内边距也染成同色：
-            // navigationBarsPadding 加在内部 GlassSurface 上，它因此不伸到手势条区域，
-            // 这块空白就由外层 Column 的底色补上，否则会露出一条背景色断层。
-            // 普通浏览时外层是 Transparent，表现与改动前完全一致。
-            Column(
-                Modifier.fillMaxWidth().background(
-                    if (incognitoActive) IncognitoTopBarColor else Color.Transparent
-                )
-            ) {
-                GlassSurface(
-                    Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = 6.dp),
-                    tint = if (incognitoActive) IncognitoTopBarColor else null,
-                    contentColor = if (incognitoActive) IncognitoBarBackground else null
-                ) {
-                IconButton(onClick = { viewModel.back(onAllTabsClosed) }, enabled = selectedTab?.canGoBack == true || selectedTab?.restrictedEngine != null || selectedTab?.fakeSite != null) { Icon(Icons.Default.ArrowBack, stringResource(R.string.action_back)) }
-                IconButton(onClick = viewModel::forward, enabled = selectedTab?.canGoForward == true) { Icon(Icons.Default.ArrowForward, stringResource(R.string.action_forward)) }
-                // 加载中时变为「停止」：避免用户在卡住的页面无法中断加载；加载完成后恢复为「刷新」
-                if (selectedTab?.loading == true) {
-                    IconButton(onClick = viewModel::stopLoading) { Icon(Icons.Default.Close, stringResource(R.string.action_stop_loading)) }
-                } else {
-                    IconButton(onClick = viewModel::reload) { Icon(Icons.Default.Refresh, stringResource(R.string.s112)) }
-                }
-                IconButton(onClick = { showNewTabDialog = true }) { Icon(Icons.Default.Add, stringResource(R.string.s113)) }
-                IconButton(onClick = { onTabs(selectedTab?.incognito == true) }) {
-                    BadgedBox(badge = { Badge { Text(visibleTabs.size.toString()) } }) { Icon(Icons.Default.Tab, stringResource(R.string.s114)) }
-                }
-                Box {
-                    IconButton(onClick = { showBrowserMenu = true }) { Icon(Icons.Default.MoreVert, stringResource(R.string.s115)) }
-                    DropdownMenu(expanded = showBrowserMenu, onDismissRequest = { showBrowserMenu = false }, offset = androidx.compose.ui.unit.DpOffset(0.dp, 48.dp)) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.s116)) }, leadingIcon = { if (selectedTab?.session?.settings?.userAgentOverride?.contains("X11") == true) Icon(Icons.Default.Check, null) else Icon(Icons.Default.Computer, null) }, onClick = { viewModel.toggleDesktopUserAgent(); showBrowserMenu = false })
-                        DropdownMenuItem(
-                            text = { Text(stringResource(if (bookmarked) R.string.s097 else R.string.s099)) },
-                            leadingIcon = { Icon(if (bookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd, null) },
-                            onClick = toggleBookmark
-                        )
-                        DropdownMenuItem(text = { Text(stringResource(R.string.s117)) }, leadingIcon = { Icon(Icons.Default.Download, null) }, onClick = { showBrowserMenu = false; onDownloads() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.s118)) }, leadingIcon = { Icon(Icons.Default.Settings, null) }, onClick = { showBrowserMenu = false; onSettings() })
-                    }
-                }
-                }
-            }
-        }
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding)
@@ -4090,7 +4363,7 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                     inputYRange = if (barBottom > barTop) barTop..barBottom else null
                 )
         ) {
-            // 标签条不再展示：浏览器页只应专注当前网页，标签切换统一走底部工具栏的
+            // 标签条不再展示：浏览器页只应专注当前网页，标签切换统一走工具箱面板的
             // 标签管理入口。顶部再堆一排 Chip 会挤压网页可视高度，也容易与地址栏抢注意力。
             if (selectedTab != null) {
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -4237,6 +4510,56 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
             AlertPromptSheet(data = request.first) { ok, input ->
                 if (alertPrompt === request) finishAlert(ok, input)
             }
+        }
+    }
+    if (showToolbox) {
+        BrowserToolboxSheet(
+            canGoBack = selectedTab?.canGoBack == true || selectedTab?.restrictedEngine != null || selectedTab?.fakeSite != null,
+            canGoForward = selectedTab?.canGoForward == true,
+            loading = selectedTab?.loading == true,
+            tabCount = tabs.count { it.incognito == (selectedTab?.incognito ?: false) },
+            bookmarked = bookmarked,
+            desktopMode = selectedTab?.session?.settings?.userAgentOverride?.contains("X11") == true,
+            onBack = { viewModel.back(onAllTabsClosed) },
+            onForward = viewModel::forward,
+            onReload = viewModel::reload,
+            onStop = viewModel::stopLoading,
+            onNewTab = { showNewTabDialog = true },
+            onTabs = { onTabs(selectedTab?.incognito == true) },
+            onToggleDesktop = viewModel::toggleDesktopUserAgent,
+            onToggleBookmark = toggleBookmark,
+            onDownloads = onDownloads,
+            onSettings = onSettings,
+            onDismiss = { showToolbox = false }
+        )
+    }
+    linkMenu?.let { request ->
+        key(request) {
+            LinkMenuSheet(
+                uri = request.first,
+                text = request.second,
+                onCopy = {
+                    val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                    clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("link", request.first))
+                    Toast.makeText(context, context.getString(R.string.toast_link_copied), Toast.LENGTH_SHORT).show()
+                },
+                // 复用现有的下载弹窗：文件名可改，与网页里点下载走同一条链路
+                onDownload = { downloadUrl = request.first },
+                onOpenInNewTab = { viewModel.newTab(incognito = request.third, initialUrl = request.first) },
+                onDismiss = { if (linkMenu === request) linkMenu = null }
+            )
+        }
+    }
+    selectionMenu?.let { request ->
+        key(request) {
+            SelectionMenuSheet(
+                actions = request.first,
+                onAction = { action ->
+                    if (selectionMenu === request) selectionMenu = null
+                    request.second(action)
+                },
+                onDismiss = { if (selectionMenu === request) selectionMenu = null }
+            )
         }
     }
     if (downloadUrl != null) {
