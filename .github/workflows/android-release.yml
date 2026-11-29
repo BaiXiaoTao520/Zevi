@@ -3,7 +3,8 @@ name: Android Release 构建发布
 # 推送到 main 即自动构建并发布正式版：打 SSH 签名标签、创建 GitHub Release、
 # 同步镜像站。同版本重复发布会替换旧 Release 与标签，不会因标签已存在而失败。
 # 手动触发用于重跑，行为与推送完全一致，不需要额外确认输入。
-# android-beta.yml 不挂 push，只在需要时手动触发。
+# 版本号带 -beta / -rc 等后缀时本工作流整体跳过，测试版只走 android-beta.yml，
+# 避免把预发布版本当成正式版发出去。
 on:
   push:
     branches: ["main"]
@@ -19,8 +20,34 @@ permissions:
   actions: write
 
 jobs:
+  # 先判断版本号是不是预发布：是的话 release 整个 job 跳过，产物只由 beta 通道产出
+  gate:
+    name: 判断是否为预发布版本
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: app/build.gradle.kts
+          sparse-checkout-cone-mode: false
+
+      - name: 读取版本号
+        id: version
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$VERSION_NAME" || { echo "无法读取 versionName"; exit 1; }
+          echo "当前版本：$VERSION_NAME"
+          case "$VERSION_NAME" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
   release:
     name: 构建、签名并发布 APK
+    needs: gate
+    if: needs.gate.outputs.prerelease == 'false'
     runs-on: ubuntu-latest
     env:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk

@@ -512,10 +512,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 val labels = mutableListOf<String>()
                 val real = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
-                prompt.choices.forEach { choice ->
-                    if (choice.separator || choice.disabled) return@forEach
-                    labels += choice.label
-                    real += choice
+                prompt.choices.forEach choiceLoop@{ choice ->
+                    if (choice.separator || choice.disabled) return@choiceLoop
+                    val group = choice.items
+                    if (group == null) {
+                        labels += choice.label
+                        real += choice
+                    } else {
+                        // <optgroup>：分组名本身不可选，把子项平铺进列表。
+                        // 不展开的话，分组名会变成一个假选项，组里的真实选项反而看不到。
+                        group.forEach childLoop@{ child ->
+                            if (child.separator || child.disabled) return@childLoop
+                            labels += child.label
+                            real += child
+                        }
+                    }
                 }
                 val multiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
                 // 选中状态挂在每个 Choice 上，不是 prompt 上的下标
@@ -546,8 +557,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     result.complete(prompt.dismiss())
                     return result
                 }
-                handler(AlertPromptData(prompt.message.orEmpty(), AlertPromptKind.ALERT, null)) { ok, _ ->
-                    result.complete(if (ok) prompt.confirm() else prompt.dismiss())
+                // 官方文档明确 AlertPrompt「只能被关闭，不能被确认」，这里统一 dismiss
+                handler(AlertPromptData(prompt.message.orEmpty(), AlertPromptKind.ALERT, null)) { _, _ ->
+                    result.complete(prompt.dismiss())
                 }
                 return result
             }
