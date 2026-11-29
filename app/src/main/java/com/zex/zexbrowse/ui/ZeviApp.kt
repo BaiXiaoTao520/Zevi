@@ -3929,7 +3929,10 @@ private fun BrowserToolboxSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
@@ -4051,7 +4054,10 @@ private fun SelectionMenuSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             actions.forEach { action ->
@@ -4144,7 +4150,7 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     var choicePrompt by remember(viewModel) { mutableStateOf<Pair<ChoicePromptData, (Set<Int>?) -> Unit>?>(null) }
     var alertPrompt by remember(viewModel) { mutableStateOf<Pair<AlertPromptData, (Boolean, String?) -> Unit>?>(null) }
     // 长按链接 / 文本选择：与选择框同一套「快照 + 回调」模式，避免回调丢失
-    var linkMenu by remember(viewModel) { mutableStateOf<Pair<String, String?>?>(null) }
+    var linkMenu by remember(viewModel) { mutableStateOf<Triple<String, String?, Boolean>?>(null) }
     var selectionMenu by remember(viewModel) { mutableStateOf<Pair<List<String>, (String) -> Unit>?>(null) }
     fun finishChoice(picked: Set<Int>?) {
         val callback = choicePrompt?.second
@@ -4235,7 +4241,9 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
             finishAlert(false, null)
             alertPrompt = data to callback
         }
-        val linkHandler: (String, String?) -> Unit = { uri, text -> linkMenu = uri to text }
+        val linkHandler: (String, String?, Boolean) -> Unit = { uri, text, incognito ->
+            linkMenu = Triple(uri, text, incognito)
+        }
         val selectionHandler: (List<String>, (String) -> Unit) -> Unit = { actions, run ->
             selectionMenu = actions to run
         }
@@ -4537,7 +4545,7 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                 },
                 // 复用现有的下载弹窗：文件名可改，与网页里点下载走同一条链路
                 onDownload = { downloadUrl = request.first },
-                onOpenInNewTab = { viewModel.newTab(initialUrl = request.first) },
+                onOpenInNewTab = { viewModel.newTab(incognito = request.third, initialUrl = request.first) },
                 onDismiss = { if (linkMenu === request) linkMenu = null }
             )
         }
