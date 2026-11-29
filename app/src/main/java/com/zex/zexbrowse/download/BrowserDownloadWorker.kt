@@ -99,8 +99,8 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         // setForeground 走 WorkManager 的前台服务启动流程（Android 12+ 异步），
         // 紧接着的阻塞网络请求会让通知迟迟不出现，用户以为没反应。
         // 直发通知即时可见，随后 setForeground 升级为前台服务（同一通知 ID，不闪重复）。
-        postPreparingNotification(id, fileName)
-        setForeground(createForegroundInfo(id, fileName, 0, true))
+        postPreparingNotification(id, displayName)
+        setForeground(createForegroundInfo(id, displayName, 0, true))
 
         var input: java.io.InputStream? = null
         var httpResponse: okhttp3.Response? = null

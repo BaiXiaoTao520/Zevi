@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
@@ -6403,7 +6404,7 @@ private fun StorageScreen(
             stats = null
             progress = 0f
             step = 0
-            val startedAt = System.currentTimeMillis()
+            val startedAt = SystemClock.elapsedRealtime()
             val cache = withContext(Dispatchers.IO) { context.cacheDir.sizeRecursively() }
             progress = 1f / 3f
             step = 1
@@ -6419,7 +6420,7 @@ private fun StorageScreen(
             val stat = runCatching { android.os.StatFs(context.filesDir.absolutePath) }.getOrNull()
             // 真实扫描通常几十毫秒就结束，直接切结果会像「闪了一下」。
             // 这里只是把扫描态的展示时间补到下限，数字仍然是刚才真扫出来的值。
-            val elapsed = System.currentTimeMillis() - startedAt
+            val elapsed = SystemClock.elapsedRealtime() - startedAt
             if (elapsed < MinScanDisplayMillis) delay(MinScanDisplayMillis - elapsed)
             stats = StorageStats(
                 cache = cache,
