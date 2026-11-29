@@ -174,7 +174,6 @@ data class BrowserSettings(
     val darkMode: String = "system",
     val forceDarkWeb: Boolean = true,
     val cookiesEnabled: Boolean = true,
-    val apkHashEnabled: Boolean = true,
     val userAgentMode: String = "geckoview",
     val customUserAgentTitle: String = "自定义",
     val customUserAgent: String = "",
@@ -260,7 +259,6 @@ fun resolveCustomSearchTemplate(settings: BrowserSettings): String {
 class SettingsStore(private val context: Context) {
     private val modeKey = stringPreferencesKey("theme_mode")
     private val forceDarkWebKey = booleanPreferencesKey("force_dark_web")
-    private val apkHashKey = booleanPreferencesKey("apk_hash")
     private val userAgentModeKey = stringPreferencesKey("user_agent_mode")
     private val customUserAgentTitleKey = stringPreferencesKey("custom_user_agent_title")
     private val customUserAgentKey = stringPreferencesKey("custom_user_agent")
@@ -302,7 +300,6 @@ class SettingsStore(private val context: Context) {
             darkMode = preferences[modeKey] ?: "system",
             forceDarkWeb = preferences[forceDarkWebKey] ?: true,
             cookiesEnabled = preferences[cookiesKey] ?: true,
-            apkHashEnabled = preferences[apkHashKey] ?: true,
             userAgentMode = preferences[userAgentModeKey] ?: "geckoview",
             customUserAgentTitle = preferences[customUserAgentTitleKey] ?: "自定义",
             customUserAgent = preferences[customUserAgentKey] ?: "",
@@ -354,7 +351,6 @@ class SettingsStore(private val context: Context) {
     suspend fun forceDarkWeb(value: Boolean) = update { it[forceDarkWebKey] = value }
     suspend fun quickSites(value: String) = update { it[quickSitesKey] = value }
     suspend fun cookies(value: Boolean) = update { it[cookiesKey] = value }
-    suspend fun apkHash(value: Boolean) = update { it[apkHashKey] = value }
     suspend fun userAgentMode(value: String) = update { it[userAgentModeKey] = value }
     suspend fun customUserAgent(title: String, value: String) = update { preferences ->
         preferences[customUserAgentTitleKey] = title

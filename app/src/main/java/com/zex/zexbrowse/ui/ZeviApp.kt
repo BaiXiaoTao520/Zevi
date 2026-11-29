@@ -277,6 +277,7 @@ import com.zex.zexbrowse.data.UpdateChecker
 import com.zex.zexbrowse.data.ReleaseInfo
 import com.zex.zexbrowse.download.DownloadFileName
 import com.zex.zexbrowse.download.DownloadTarget
+import com.zex.zexbrowse.download.originalFileName
 import com.zex.zexbrowse.util.DebugInfo
 import com.zex.zexbrowse.util.DebugSettingsSnapshot
 import com.zex.zexbrowse.util.DebugUnlock
@@ -289,6 +290,7 @@ import com.zex.zexbrowse.R
 import coil.compose.AsyncImage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
@@ -1764,7 +1766,6 @@ private fun PageContent(
         Page.GENERAL_SETTINGS -> GeneralSettingsScreen(
             settings = settings,
             setMode = { scope.launch { settingsStore.mode(it) } },
-            setApkHash = { scope.launch { settingsStore.apkHash(it) } },
             setHardwareAcceleration = { scope.launch { settingsStore.hardwareAcceleration(it) } },
             setColorTheme = { scope.launch { settingsStore.colorTheme(it) } },
             setCustomColor = { scope.launch { settingsStore.customColor(it) } },
@@ -3836,7 +3837,6 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     val incognitoActive = selectedTab?.incognito == true
     val focusManager = LocalFocusManager.current
     var downloadUrl by remember { mutableStateOf<String?>(null) }
-    var expectedHash by remember { mutableStateOf("") }
     var hashResult by remember { mutableStateOf<String?>(null) }
     var selectedFileName by remember { mutableStateOf("") }
     var showNewTabDialog by remember { mutableStateOf(false) }
@@ -4193,10 +4193,9 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     if (downloadUrl != null) {
         DownloadDialog(
             url = downloadUrl!!,
-            onDownload = { fileName, expected ->
-                expectedHash = expected
+            onDownload = { fileName ->
                 selectedFileName = fileName
-                viewModel.enqueueDownload(downloadUrl!!, selectedFileName, expectedHash)
+                viewModel.enqueueDownload(downloadUrl!!, selectedFileName, "")
                 Toast.makeText(context, context.getString(R.string.toast_download_started), Toast.LENGTH_SHORT).show()
                 if (Build.VERSION.SDK_INT >= 33) notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 downloadUrl = null
@@ -4741,8 +4740,10 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                 Spacer(Modifier.width(10.dp))
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                // 落盘名带 -<任务 id> 后缀用于防重名，展示时必须还原成用户保存的名字，
+                // 否则列表里会显示「应用宝-0a8d8d8e-....apk」这种和弹窗对不上的名字
                 Text(
-                    item.fileName,
+                    remember(item.fileName, item.id) { originalFileName(item.fileName, item.id) },
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -4935,7 +4936,6 @@ private fun SettingsScreen(
         SettingSearchItem(stringResource(R.string.s184), SearchGroup.GENERAL, listOf("硬件加速", "渲染", "性能", "GPU", "卡顿", "流畅", "掉帧", "加速", "hardware", "acceleration", "render", "performance", "lag", "smooth"), onGeneralSettings),
         SettingSearchItem(stringResource(R.string.s117), SearchGroup.GENERAL, listOf("下载", "记录", "下载记录", "文件", "进度", "download", "record", "file", "progress"), onGeneralSettings),
         SettingSearchItem(stringResource(R.string.s194), SearchGroup.GENERAL, listOf("路径", "保存位置", "存储", "目录", "下载位置", "下载路径", "path", "folder", "storage", "directory"), onGeneralSettings),
-        SettingSearchItem(stringResource(R.string.s201), SearchGroup.GENERAL, listOf("校验", "哈希", "SHA", "APK", "安全", "完整性", "sha256", "hash", "verify", "integrity"), onGeneralSettings),
         SettingSearchItem(stringResource(R.string.s206), SearchGroup.SITE, listOf("深色", "黑暗", "夜间", "网页", "暗色", "适配", "网页渲染", "网页深色", "dark", "web", "page", "render"), onSiteSettings),
         // 关键词保留「百度」：用户可能想找这个设置项，命中后能直接看到百度已下架；
         // 但不能让搜索索引把它当成可用引擎的暗示
@@ -6210,7 +6210,6 @@ private fun SimplePolicyScreen(
 private fun GeneralSettingsScreen(
     settings: BrowserSettings,
     setMode: (String) -> Unit,
-    setApkHash: (Boolean) -> Unit,
     setHardwareAcceleration: (Boolean) -> Unit,
     setColorTheme: (String) -> Unit,
     setCustomColor: (String) -> Unit,
@@ -6245,7 +6244,6 @@ private fun GeneralSettingsScreen(
         item { SectionHeader(stringResource(R.string.s344)) }
         item { SettingsNavCard(stringResource(R.string.s117), stringResource(R.string.s345), Icons.Default.Download, onDownloads, colorIndex = 0) }
         item { SettingsNavCard(stringResource(R.string.s194), downloadDirectoryLabel(context, settings), Icons.Rounded.Folder, onDownloadDirectory, colorIndex = 1) }
-        item { SwitchRow(stringResource(R.string.s201), stringResource(R.string.s346), settings.apkHashEnabled, setApkHash, leading = Icons.Rounded.VerifiedUser) }
     }
 
     if (showCustomColor) {
@@ -6348,6 +6346,9 @@ private fun CookieSettingsScreen(
     }
 }
 
+/** 扫描态的最短展示时长：保证用户能看清「在扫什么」，不影响统计结果的真实性 */
+private const val MinScanDisplayMillis = 1600L
+
 /** 一次存储统计的结果：各目录实际占用与设备容量，单位均为字节 */
 private data class StorageStats(
     val cache: Long,
@@ -6402,6 +6403,7 @@ private fun StorageScreen(
             stats = null
             progress = 0f
             step = 0
+            val startedAt = System.currentTimeMillis()
             val cache = withContext(Dispatchers.IO) { context.cacheDir.sizeRecursively() }
             progress = 1f / 3f
             step = 1
@@ -6415,6 +6417,10 @@ private fun StorageScreen(
             progress = 1f
             step = 3
             val stat = runCatching { android.os.StatFs(context.filesDir.absolutePath) }.getOrNull()
+            // 真实扫描通常几十毫秒就结束，直接切结果会像「闪了一下」。
+            // 这里只是把扫描态的展示时间补到下限，数字仍然是刚才真扫出来的值。
+            val elapsed = System.currentTimeMillis() - startedAt
+            if (elapsed < MinScanDisplayMillis) delay(MinScanDisplayMillis - elapsed)
             stats = StorageStats(
                 cache = cache,
                 downloads = downloads,
@@ -8066,10 +8072,8 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheck
 }
 
 @Composable
-private fun DownloadDialog(url: String, onDownload: (String, String) -> Unit, onDismiss: () -> Unit) {
+private fun DownloadDialog(url: String, onDownload: (String) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val isApk = url.substringBefore('?').endsWith(".apk", ignoreCase = true)
-    var expectedHash by rememberSaveable { mutableStateOf("") }
     // 初始名称取 URL 末段；末段常是百分号编码或乱码，先还原再展示，
     // 若它是 download.aspx 这类通用入口，则异步探测真实文件名
     val encodedName = url.substringAfterLast('/').substringBefore('?')
@@ -8108,16 +8112,11 @@ private fun DownloadDialog(url: String, onDownload: (String, String) -> Unit, on
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { copyDownloadLink(context, url); Toast.makeText(context, context.getString(R.string.toast_link_copied), Toast.LENGTH_SHORT).show() }) { Text(stringResource(R.string.s397)) }
-                if (isApk) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(stringResource(R.string.s398), style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(expectedHash, { expectedHash = it }, label = { Text(stringResource(R.string.s399)) }, supportingText = { Text(stringResource(R.string.s400)) })
-                }
             }
         },
         confirmButton = {
             // 解析中禁用：否则会把 download.aspx 作为文件名入队，用户看到的与实际落盘不一致
-            TextButton(enabled = !resolving && DownloadTarget.isValidName(fileName), onClick = { onDownload(fileName, expectedHash) }) {
+            TextButton(enabled = !resolving && DownloadTarget.isValidName(fileName), onClick = { onDownload(fileName) }) {
                 Icon(Icons.Default.Download, null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.s069))
             }
         },
@@ -8198,15 +8197,20 @@ private fun AboutScreen(
     var sponsors by remember { mutableStateOf<List<com.zex.zexbrowse.data.Sponsor>?>(null) }
     var sponsorsFailed by remember { mutableStateOf(false) }
     var sponsorsLoading by remember { mutableStateOf(false) }
+    // 是否已经跑过一次加载：首次加载用大号形变指示器，之后的刷新只让按钮转圈。
+    // 失败后重试也走后者——否则每点一次刷新都会再闪一遍整块加载态。
+    var sponsorsAttempted by remember { mutableStateOf(false) }
     // 首次打开与手动刷新共用同一条加载链路
     val loadSponsors: () -> Unit = {
         if (!sponsorsLoading) {
             sponsorsLoading = true
-            sponsorsFailed = false
+            // 这里不清 sponsorsFailed：重试期间保留失败提示，按钮转圈即可，
+            // 清掉会让面板在「失败提示 → 空列表」之间跳一下
             scope.launch {
                 val result = runCatching { AfdianSponsor.sponsors() }
                 sponsors = result.getOrNull()?.getOrNull()
                 sponsorsFailed = result.isFailure || result.getOrNull()?.isFailure == true
+                sponsorsAttempted = true
                 sponsorsLoading = false
             }
         }
@@ -8433,6 +8437,7 @@ private fun AboutScreen(
             sponsors = sponsors,
             loading = sponsorsLoading,
             failed = sponsorsFailed,
+            attempted = sponsorsAttempted,
             onRefresh = loadSponsors,
             onDismiss = { showSponsors = false }
         )
@@ -8463,6 +8468,7 @@ private fun SponsorSheet(
     sponsors: List<com.zex.zexbrowse.data.Sponsor>?,
     loading: Boolean,
     failed: Boolean,
+    attempted: Boolean,
     onRefresh: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -8516,10 +8522,10 @@ private fun SponsorSheet(
                 }
             }
             when {
-                // 加载态：形变指示器 + 一句说明，避免只转个圈让人不知道在等什么。
-                // 请求没回来之前一直停在这里，失败也只会走到下面的 failed 分支，
-                // 不会先闪一下空列表再变成错误。
-                loading && sponsors == null -> Column(
+                // 首次加载：形变指示器 + 一句说明，避免只转个圈让人不知道在等什么。
+                // 只认「还没跑过任何一次加载」——重试时 attempted 已经是 true，
+                // 会落到下面的 failed 分支，靠按钮里的转圈表达进度，不再整块闪一下。
+                !attempted -> Column(
                     Modifier.fillMaxWidth().padding(vertical = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
@@ -8554,24 +8560,28 @@ private fun SponsorSheet(
                     items(sponsors.orEmpty()) { sponsor -> SponsorRow(sponsor) }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // 刷新时按钮原地换成转圈，不再整块面板切回加载态，避免闪一下
-                OutlinedButton(onClick = onRefresh, modifier = Modifier.weight(1f)) {
-                    if (loading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    } else {
-                        Text(stringResource(R.string.s112))
+            // 首次加载期间不渲染按钮：这时还没有任何结果可操作，
+            // 让用户点到「刷新 / 关闭」容易误触
+            if (attempted) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // 刷新时按钮原地换成转圈，不再整块面板切回加载态，避免闪一下
+                    OutlinedButton(onClick = onRefresh, modifier = Modifier.weight(1f)) {
+                        if (loading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            Text(stringResource(R.string.s112))
+                        }
                     }
-                }
-                Button(onClick = dismiss, modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.s079))
+                    Button(onClick = dismiss, modifier = Modifier.weight(1f)) {
+                        Text(stringResource(R.string.s079))
+                    }
                 }
             }
         }

@@ -92,7 +92,8 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
             return@withContext Result.failure()
         }
         val fileName = inputData.getString(KEY_FILE_NAME).orEmpty()
-        val displayName = fileName
+        // 通知里也显示用户保存的名字，不把防重名的 -<id> 后缀暴露给用户
+        val displayName = originalFileName(fileName, id)
         val expectedHash = inputData.getString(KEY_EXPECTED_HASH).orEmpty()
         // 先用 NotificationManager 直接发出「准备中」通知：
         // setForeground 走 WorkManager 的前台服务启动流程（Android 12+ 异步），
