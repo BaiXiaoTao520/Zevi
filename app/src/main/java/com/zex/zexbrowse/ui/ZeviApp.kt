@@ -3827,6 +3827,38 @@ private fun BookmarkDialog(initial: QuickSite? = null, onSubmit: (QuickSite) -> 
 }
 
 /**
+ * 没有任何标签时的占位页。
+ *
+ * 正常情况下这里只会出现一帧——关掉最后一个标签会立刻回首页。
+ * 之所以还要渲染：万一导航没跟上，用户看到的是一张有图有说明、能点回首页的页面，
+ * 而不是一片空白。
+ */
+@Composable
+private fun NoTabPlaceholder(onBackHome: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Default.Tab,
+                null,
+                modifier = Modifier.size(52.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                stringResource(R.string.s107),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(18.dp))
+            Button(onClick = onBackHome) { Text(stringResource(R.string.compliance_back_home)) }
+        }
+    }
+}
+
+/**
  * 工具箱里的单个卡片。
  *
  * 用「图标 + 文字」的方块而不是列表行：底部面板一屏能放九个入口，
@@ -4456,6 +4488,8 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                         )
                     }
                 }
+            } else {
+                NoTabPlaceholder(onBackHome = onAllTabsClosed)
             }
         }
     }
@@ -4702,6 +4736,9 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, onI
                                 if (incognitoOnly) onExitIncognito() else onBackToHome()
                             } else if (incognitoOnly && viewModel.tabs.value.none { it.incognito }) {
                                 onExitIncognito()
+                            } else if (!incognitoOnly && viewModel.tabs.value.none { !it.incognito }) {
+                                // 普通标签已关完、只剩无痕标签：停在空的普通标签页没有意义
+                                onBackToHome()
                             }
                         }) { Icon(Icons.Default.Close, stringResource(R.string.s079)) }
                     }
