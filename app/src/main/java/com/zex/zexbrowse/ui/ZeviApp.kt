@@ -1094,6 +1094,10 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         }
     }
     var tabsIncognito by remember { mutableStateOf(false) }
+    // 进入标签管理时的浏览上下文（是否来自无痕标签）。
+    // tabsIncognito 只是面板里的筛选状态，用户点一下「无痕」筛选就会变，
+    // 不能拿它决定是否显示「退出无痕」——那会让普通浏览时也能一键清掉无痕会话。
+    var tabsEntryIncognito by remember { mutableStateOf(false) }
     var startupUpdate by remember { mutableStateOf<ReleaseInfo?>(null) }
     // 赞助与支持：从「关于」页的卡片入口打开说明弹窗
     var sponsorInfo by remember { mutableStateOf(false) }
@@ -1448,6 +1452,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 micPermissionLauncher = micPermissionLauncher,
                                 tabsIncognito = tabsIncognito,
                                 onTabsIncognitoChange = { tabsIncognito = it },
+                                tabsEntryIncognito = tabsEntryIncognito,
+                                onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
                                 resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
                                 resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
@@ -1531,6 +1537,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 micPermissionLauncher = micPermissionLauncher,
                                 tabsIncognito = tabsIncognito,
                                 onTabsIncognitoChange = { tabsIncognito = it },
+                                tabsEntryIncognito = tabsEntryIncognito,
+                                onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
                                 resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
                                 resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
@@ -1678,6 +1686,8 @@ private fun PageContent(
     micPermissionLauncher: androidx.activity.result.ActivityResultLauncher<String>,
     tabsIncognito: Boolean,
     onTabsIncognitoChange: (Boolean) -> Unit,
+    tabsEntryIncognito: Boolean,
+    onTabsEntryIncognitoChange: (Boolean) -> Unit,
     navigate: (Page) -> Unit,
     resetToHome: () -> Unit,
     resetToHomeImmediately: () -> Unit,
@@ -1702,7 +1712,7 @@ private fun PageContent(
             onAppRecommendations = { navigate(Page.APP_RECOMMENDATIONS) },
             // 首页头部标签按钮：显示当前普通标签数量，点击进入标签管理
             tabCount = browserViewModel.tabs.collectAsState().value.count { !it.incognito },
-            onTabs = { onTabsIncognitoChange(false); navigate(Page.TABS) }
+            onTabs = { onTabsEntryIncognitoChange(false); onTabsIncognitoChange(false); navigate(Page.TABS) }
         )
         Page.APP_RECOMMENDATIONS -> AppRecommendationsScreen(
             browserViewModel = browserViewModel,
@@ -1728,7 +1738,7 @@ private fun PageContent(
             viewModel = browserViewModel,
             settings = settings,
             settingsStore = settingsStore,
-            onTabs = { incognito -> onTabsIncognitoChange(incognito); navigate(Page.TABS) },
+            onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onSettings = { navigate(Page.SETTINGS) },
@@ -1740,6 +1750,7 @@ private fun PageContent(
         Page.TABS -> TabOverview(
             viewModel = browserViewModel,
             incognitoOnly = tabsIncognito,
+            incognitoEntry = tabsEntryIncognito,
             onIncognitoOnlyChange = onTabsIncognitoChange,
             onBack = goBack,
             onExitIncognito = resetToHome,
@@ -3827,6 +3838,38 @@ private fun BookmarkDialog(initial: QuickSite? = null, onSubmit: (QuickSite) -> 
 }
 
 /**
+ * 没有任何标签时的占位页。
+ *
+ * 正常情况下这里只会出现一帧——关掉最后一个标签会立刻回首页。
+ * 之所以还要渲染：万一导航没跟上，用户看到的是一张有图有说明、能点回首页的页面，
+ * 而不是一片空白。
+ */
+@Composable
+private fun NoTabPlaceholder(onBackHome: () -> Unit) {
+    Box(
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(
+                Icons.Default.Tab,
+                null,
+                modifier = Modifier.size(52.dp),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            )
+            Spacer(Modifier.height(14.dp))
+            Text(
+                stringResource(R.string.s107),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(18.dp))
+            Button(onClick = onBackHome) { Text(stringResource(R.string.compliance_back_home)) }
+        }
+    }
+}
+
+/**
  * 工具箱里的单个卡片。
  *
  * 用「图标 + 文字」的方块而不是列表行：底部面板一屏能放九个入口，
@@ -4456,6 +4499,8 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                         )
                     }
                 }
+            } else {
+                NoTabPlaceholder(onBackHome = onAllTabsClosed)
             }
         }
     }
@@ -4616,7 +4661,7 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
 }
 
 @Composable
-private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, onIncognitoOnlyChange: (Boolean) -> Unit, onBack: () -> Unit, onExitIncognito: () -> Unit, onBackToHome: () -> Unit, onNewTab: (Boolean) -> Unit) {
+private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, incognitoEntry: Boolean, onIncognitoOnlyChange: (Boolean) -> Unit, onBack: () -> Unit, onExitIncognito: () -> Unit, onBackToHome: () -> Unit, onNewTab: (Boolean) -> Unit) {
     val tabs by viewModel.tabs.collectAsState()
     // 新建标签弹窗：跟浏览器页一致，让用户自己选普通还是无痕
     var showNewTabDialog by remember { mutableStateOf(false) }
@@ -4627,18 +4672,24 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, onI
                 title = { Text(stringResource(R.string.s132)) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.s063)) } },
                 actions = {
-                    TextButton(onClick = {
-                        if (incognitoOnly) {
-                            // 退出无痕：关闭全部无痕标签并清 Cookie/缓存，然后直接回首页
-                            // （不能只走 onBack，无痕标签已全部消失，停在标签页没有意义）
-                            viewModel.exitIncognito()
-                            onExitIncognito()
-                        } else {
-                            viewModel.closeAllNormal()
-                            // 普通标签全部关完后直接回首页，不在标签页展示空列表
-                            if (viewModel.tabs.value.isEmpty()) onBackToHome()
-                        }
-                    }) { Text(stringResource(if (incognitoOnly) R.string.incognito_exit_all else R.string.s134)) }
+                    // 只有「筛选与进入时的上下文一致」才给操作入口：
+                    // 普通浏览下切到无痕筛选只是查看列表，不应该出现「退出无痕」，
+                    // 更不应该让人在这里一键销毁无痕会话；反过来无痕浏览下切到普通
+                    // 筛选同理，不在这里关普通标签。
+                    if (incognitoOnly == incognitoEntry) {
+                        TextButton(onClick = {
+                            if (incognitoEntry) {
+                                // 退出无痕：关闭全部无痕标签并清 Cookie/缓存，然后直接回首页
+                                // （不能只走 onBack，无痕标签已全部消失，停在标签页没有意义）
+                                viewModel.exitIncognito()
+                                onExitIncognito()
+                            } else {
+                                viewModel.closeAllNormal()
+                                // 普通标签全部关完后直接回首页，不在标签页展示空列表
+                                if (viewModel.tabs.value.isEmpty()) onBackToHome()
+                            }
+                        }) { Text(stringResource(if (incognitoEntry) R.string.incognito_exit_all else R.string.s134)) }
+                    }
                 }
             )
         },
@@ -4695,13 +4746,22 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, onI
                             Text(tab.url.ifEmpty { stringResource(R.string.s107) }, maxLines = 1, style = MaterialTheme.typography.bodySmall)
                         }
                         IconButton(onClick = {
+                            // 普通模式的最后一个标签不关空：清空网页后补一个空白标签，
+                            // 回到新标签页。直接关掉会让浏览页停在「有地址栏、没内容」的白页，
+                            // 而用户要的是「回到新标签页」。
+                            val lastNormalTab = !incognitoOnly && viewModel.tabs.value.count { !it.incognito } == 1
                             viewModel.close(tab.id)
-                            // 关掉最后一个标签后直接回首页，不在标签页停留空列表；
-                            // 无痕页签下同样退出无痕并清 Cookie/缓存，不能落到普通标签页
-                            if (viewModel.tabs.value.isEmpty()) {
+                            if (lastNormalTab) {
+                                viewModel.newTab()
+                                onBackToHome()
+                            } else if (viewModel.tabs.value.isEmpty()) {
+                                // 无痕：最后一个标签关掉后退出无痕并清 Cookie/缓存，不能落到普通标签页
                                 if (incognitoOnly) onExitIncognito() else onBackToHome()
                             } else if (incognitoOnly && viewModel.tabs.value.none { it.incognito }) {
                                 onExitIncognito()
+                            } else if (!incognitoOnly && viewModel.tabs.value.none { !it.incognito }) {
+                                // 普通标签已关完、只剩无痕标签：停在空的普通标签页没有意义
+                                onBackToHome()
                             }
                         }) { Icon(Icons.Default.Close, stringResource(R.string.s079)) }
                     }

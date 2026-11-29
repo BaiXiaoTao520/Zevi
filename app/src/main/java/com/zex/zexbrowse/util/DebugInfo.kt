@@ -68,12 +68,8 @@ object DebugInfo {
     /** APK 安装来源与签名摘要，用于确认装的是自建包还是应用商店重签包 */
     fun installerSummary(context: Context): String = runCatching {
         val pm = context.packageManager
-        val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            pm.getInstallSourceInfo(context.packageName).installingPackageName
-        } else {
-            @Suppress("DEPRECATION")
-            pm.getInstallerPackageName(context.packageName)
-        }
+        // minSdk 30 起 getInstallerPackageName 已废弃，统一走 getInstallSourceInfo
+        val installer = pm.getInstallSourceInfo(context.packageName).installingPackageName
         // 不能写 ifBlank { null }：ifBlank 的 lambda 要求返回非空的 R，
         // lambda 返回 null 会让类型推导失败（CI 已报过这类错误）。
         installer?.takeIf { it.isNotBlank() } ?: "未知（可能为本地安装）"

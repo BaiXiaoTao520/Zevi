@@ -450,9 +450,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 // 否则它会在 400ms 后再次 loadUri，把正在进行的重定向链条打断，
                 // 表现为搜索后停在空白页。必须只在「真正的 http(s) 地址」
                 // 上清除：会话初挂载会先产生一次 about:blank，那一次不能算数。
-                if (url.startsWith("http")) clearPending(id)
-                // 新一次加载开始，上一次排队的失败确认作废，避免中途误弹错误页
-                cancelPendingFailure(id)
+                // 只有真正的 http(s) 加载才算「新一次导航」，才作废上一次的失败确认。
+                // 加载失败后 Gecko 会自己导航到 about:blank，那一次不能取消待确认的失败，
+                // 否则 900ms 的确认计时被清掉，错误页永远不出现，用户看到的是一张空白页。
+                if (url.startsWith("http")) {
+                    clearPending(id)
+                    cancelPendingFailure(id)
+                }
                 update(id) { tab ->
                     // 加载失败后 Gecko 会导航到 about:blank 之类的内部页；
                     // 此时必须保留 failed 与失败网址，否则错误页会被冲掉、变成空白页。
