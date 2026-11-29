@@ -7,6 +7,8 @@ name: Android Beta 构建
 #      推送 main 且版本号带 -beta 时，正式发布流程会跳过，改跑这里。
 # 仍然不挂 push / pull_request：否则每推一个分支、每开一个 PR 都会自动构建，
 # 既消耗 Actions 额度，也会把 PR 检查刷成一堆与改动无关的构建任务。
+# 版本号不带 -beta / -rc 等后缀时整条流程跳过：这是给测试通道用的，
+# 正式版本号不该在这里产出「测试包」，手动误触发时也不会白跑一次构建。
 
 on:
   workflow_dispatch:
@@ -16,8 +18,34 @@ permissions:
   contents: read
 
 jobs:
+  # 与 android-release.yml 的 gate 同一套判断：版本号带 - 后缀才算预发布
+  gate:
+    name: 判断是否为预发布版本
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - name: 检出源码
+        uses: actions/checkout@v5
+        with:
+          sparse-checkout: app/build.gradle.kts
+          sparse-checkout-cone-mode: false
+
+      - name: 读取版本号
+        id: version
+        run: |
+          VERSION_NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
+          test -n "$VERSION_NAME" || { echo "无法读取 versionName"; exit 1; }
+          echo "当前版本：$VERSION_NAME"
+          case "$VERSION_NAME" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
   beta:
     name: 构建 Beta APK 并上传为 Actions 产物
+    needs: gate
+    if: needs.gate.outputs.prerelease == 'true'
     runs-on: ubuntu-latest
     env:
       ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
