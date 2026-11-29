@@ -826,4 +826,10 @@
     <string name="prompt_choice_title">Choose an option</string>
     <string name="prompt_choice_empty">This list has no options</string>
     <string name="prompt_alert_title">Page dialog</string>
+    <string name="toolbox_title">Toolbox</string>
+    <string name="menu_copy_link">Copy link</string>
+    <string name="menu_open_in_new_tab">Open in new tab</string>
+    <string name="menu_cut">Cut</string>
+    <string name="menu_unselect">Deselect</string>
+    <string name="menu_delete">Delete</string>
 </resources>

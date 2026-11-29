@@ -826,4 +826,10 @@
     <string name="prompt_choice_title">請選擇</string>
     <string name="prompt_choice_empty">這個選擇框沒有可選項</string>
     <string name="prompt_alert_title">網頁提示</string>
+    <string name="toolbox_title">工具箱</string>
+    <string name="menu_copy_link">複製連結</string>
+    <string name="menu_open_in_new_tab">在新分頁開啟</string>
+    <string name="menu_cut">剪下</string>
+    <string name="menu_unselect">取消選取</string>
+    <string name="menu_delete">刪除</string>
 </resources>

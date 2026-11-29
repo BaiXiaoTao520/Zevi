@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Construction
+import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.Public
@@ -298,6 +299,24 @@ val cccodroidRecommendation = RecommendedApp(
 )
 
 /**
+ * Airhand：远程桌面，被控端与控制端是同一个程序。
+ * 子描述与介绍为项目方提供的原文，不做改写。
+ */
+val airhandRecommendation = RecommendedApp(
+    name = "Airhand",
+    version = "0.4.1",
+    summary = "高性能、低延迟的远程桌面",
+    downloadUrl = "https://github.com/sqlpxc/airhand/releases/download/v0.4.1/Airhand_0.4.1_android.apk",
+    icon = Icons.Rounded.Computer,
+    category = RecommendCategory.TOOLS,
+    description = """
+        Airhand 是一个高性能、低延迟的远程桌面：画面用 GPU 硬件编码（AV1 / HEVC / H.264），最高 120 fps，经 QUIC 传输；网络变慢时直接跳到最新一帧，延迟不会越积越多；鼠标指针在本地绘制，移动感觉不到延迟。
+
+        同一个程序既是被控端（被远程控制的设备），也是控制端（你用来操作的设备）。两端通过你自己部署的中转服务器相连，服务器很小，用 Docker Compose 一条命令就能部署。输入对方的 6 位控制码就能连上。
+    """.trimIndent()
+)
+
+/**
  * 星环（标准版）：官方分发的网页入口，不提供 APK 直链。
  *
  * 子描述与介绍为项目方提供的原文，不做改写。
@@ -348,6 +367,7 @@ val recommendedApps = listOf(
     zalithLauncherRecommendation,
     tomatoRecommendation,
     cccodroidRecommendation,
+    airhandRecommendation,
     starRingRecommendation,
     coolMonitorRecommendation,
     twilightToolboxRecommendation,
