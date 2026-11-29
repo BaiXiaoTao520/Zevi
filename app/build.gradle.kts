@@ -36,11 +36,11 @@ val afdianToken: String = (System.getenv("AFDIAN_TOKEN")
 
 android {
     namespace = "com.zex.zexbrowse"
-    // Compose 1.13（BOM 2026.11.01）的 AAR 元数据要求 compileSdk 37.1，
-    // 带 minor 的 API 级别必须用块语法；sdkmanager 包名为 platforms;android-37.1
+    // GeckoView 160 的 AAR 元数据要求 compileSdk 37.2（Compose 1.13 要求 37.1，取更高者）。
+    // 带 minor 的 API 级别必须用块语法；sdkmanager 包名为 platforms;android-37.2
     compileSdk {
         version = release(37) {
-            minorApiLevel = 1
+            minorApiLevel = 2
         }
     }
 
