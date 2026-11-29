@@ -193,10 +193,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.key
@@ -243,6 +245,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -4378,6 +4381,15 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
         if (downloads.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { Text(stringResource(R.string.s139)) }
         } else {
+            val lifecycleOwner = LocalLifecycleOwner.current
+            val clock = produceState(System.currentTimeMillis(), lifecycleOwner) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    while (true) {
+                        value = System.currentTimeMillis()
+                        kotlinx.coroutines.delay(1_000L)
+                    }
+                }
+            }
             LazyColumn(Modifier.fillMaxSize().padding(padding)) {
                 // 全选入口只在选择模式下出现：默认状态不占位置
                 if (selectionMode) {
@@ -4393,6 +4405,7 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 itemsIndexed(downloads, key = { _, item -> item.id }) { index, item ->
                     DownloadRecordCard(
                         item = item,
+                        clock = clock,
                         selected = item.id in selectedIds,
                         selectionMode = selectionMode,
                         onSelect = { selectedIds = selectedIds.toggle(item.id) },
@@ -4668,9 +4681,9 @@ private fun shareDownload(context: android.content.Context, item: DownloadEntity
  * 一个月内用相对时间（刚刚 / N 分钟前 / N 小时前 / N 天前），一眼能判断新旧；
  * 超过 30 天直接给「日期 + 时间」，因为「几个月前」既没法核对也无法排序。
  */
-private fun formatDownloadTime(context: android.content.Context, millis: Long): String {
+private fun formatDownloadTime(context: android.content.Context, millis: Long, nowMillis: Long): String {
     if (millis <= 0L) return ""
-    val diff = (System.currentTimeMillis() - millis).coerceAtLeast(0L)
+    val diff = (nowMillis - millis).coerceAtLeast(0L)
     val minute = 60_000L
     val hour = 60 * minute
     val day = 24 * hour
@@ -4688,7 +4701,7 @@ private fun formatDownloadTime(context: android.content.Context, millis: Long): 
 }
 
 @Composable
-private fun DownloadRecordCard(item: DownloadEntity, selected: Boolean, selectionMode: Boolean, onSelect: () -> Unit, onCancel: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onViewLog: () -> Unit) {
+private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selected: Boolean, selectionMode: Boolean, onSelect: () -> Unit, onCancel: () -> Unit, onPause: () -> Unit, onResume: () -> Unit, onRetry: () -> Unit, onOpen: () -> Unit, onShare: () -> Unit, onDelete: () -> Unit, onViewLog: () -> Unit) {
     val context = LocalContext.current
     val running = item.status == "queued" || item.status == "downloading"
     val paused = item.status == "paused"
@@ -4756,7 +4769,7 @@ private fun DownloadRecordCard(item: DownloadEntity, selected: Boolean, selectio
                 }
                 // 下载时间：一个月内给相对时间，超过就换成具体日期与时间，
                 // 只写「几个月前」没法核对到底是哪一次
-                val createdText = remember(item.createdAt) { formatDownloadTime(context, item.createdAt) }
+                val createdText = formatDownloadTime(context, item.createdAt, clock.value)
                 if (createdText.isNotBlank()) {
                     Text(
                         createdText,
