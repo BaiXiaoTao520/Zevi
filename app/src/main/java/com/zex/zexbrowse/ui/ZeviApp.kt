@@ -253,7 +253,9 @@ import androidx.compose.ui.res.stringResource
 import com.zex.zexbrowse.AppLocale
 import com.zex.zexbrowse.CrashReporter
 import com.zex.zexbrowse.PromotedNotification
+import com.zex.zexbrowse.browser.AlertPromptData
 import com.zex.zexbrowse.browser.BrowserViewModel
+import com.zex.zexbrowse.browser.ChoicePromptData
 import com.zex.zexbrowse.data.BrowserNotice
 import com.zex.zexbrowse.data.BrowserSettings
 import com.zex.zexbrowse.data.CUSTOM_SEARCH_PREFIX
@@ -3855,10 +3857,18 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     // 关键：必须先把 content:// 复制成本地 file:// 再回传（原因见 copyUriToCacheForUpload）。
     var filePickerCallback by remember { mutableStateOf<((Array<Uri>?) -> Unit)?>(null) }
     // 网页选择框 / 对话框：保存快照与结果回调，由底部面板渲染
-    var choicePrompt by remember { mutableStateOf<com.zex.zexbrowse.browser.ChoicePromptData?>(null) }
-    var choicePromptCallback by remember { mutableStateOf<((Set<Int>?) -> Unit)?>(null) }
-    var alertPrompt by remember { mutableStateOf<com.zex.zexbrowse.browser.AlertPromptData?>(null) }
-    var alertPromptCallback by remember { mutableStateOf<((Boolean, String?) -> Unit)?>(null) }
+    var choicePrompt by remember(viewModel) { mutableStateOf<Pair<ChoicePromptData, (Set<Int>?) -> Unit>?>(null) }
+    var alertPrompt by remember(viewModel) { mutableStateOf<Pair<AlertPromptData, (Boolean, String?) -> Unit>?>(null) }
+    fun finishChoice(picked: Set<Int>?) {
+        val callback = choicePrompt?.second
+        choicePrompt = null
+        callback?.invoke(picked)
+    }
+    fun finishAlert(ok: Boolean, input: String?) {
+        val callback = alertPrompt?.second
+        alertPrompt = null
+        callback?.invoke(ok, input)
+    }
     val filePickerSingle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val callback = filePickerCallback; filePickerCallback = null
         if (callback != null) {
@@ -3930,15 +3940,23 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
         filePickerCallback = onResult
         if (multiple) filePickerMultiple.launch(mimes) else filePickerSingle.launch(mimes)
     }
-    // 网页弹选择框（下拉/单选/复选）→ 底部面板列出选项，选完回传
-    viewModel.choicePromptHandler = { data, callback ->
-        choicePrompt = data
-        choicePromptCallback = callback
-    }
-    // 网页弹对话框（alert / confirm / prompt）→ 同样用底部面板，不弹系统对话框
-    viewModel.alertPromptHandler = { data, callback ->
-        alertPrompt = data
-        alertPromptCallback = callback
+    DisposableEffect(viewModel) {
+        val choiceHandler: (ChoicePromptData, (Set<Int>?) -> Unit) -> Unit = { data, callback ->
+            finishChoice(null)
+            choicePrompt = data to callback
+        }
+        val alertHandler: (AlertPromptData, (Boolean, String?) -> Unit) -> Unit = { data, callback ->
+            finishAlert(false, null)
+            alertPrompt = data to callback
+        }
+        viewModel.choicePromptHandler = choiceHandler
+        viewModel.alertPromptHandler = alertHandler
+        onDispose {
+            if (viewModel.choicePromptHandler === choiceHandler) viewModel.choicePromptHandler = null
+            if (viewModel.alertPromptHandler === alertHandler) viewModel.alertPromptHandler = null
+            finishChoice(null)
+            finishAlert(false, null)
+        }
     }
     // 网页请求打开外部应用 → 按「跳转至外部 APP 权限」策略处理：始终拒绝直接拦截，始终允许直接跳转，否则弹窗询问
     viewModel.externalAppHandler = { uri ->
@@ -4205,6 +4223,21 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
             onProceed = { viewModel.proceedRiskySite(warningTabId, riskyWarning) },
             onBack = { viewModel.dismissRiskySite(warningTabId, riskyWarning) }
         )
+    }
+    // A sheet can finish its hide animation after its request has been replaced.
+    choicePrompt?.let { request ->
+        key(request) {
+            ChoicePromptSheet(data = request.first) { picked ->
+                if (choicePrompt === request) finishChoice(picked)
+            }
+        }
+    }
+    alertPrompt?.let { request ->
+        key(request) {
+            AlertPromptSheet(data = request.first) { ok, input ->
+                if (alertPrompt === request) finishAlert(ok, input)
+            }
+        }
     }
     if (downloadUrl != null) {
         DownloadDialog(
@@ -8448,21 +8481,6 @@ private fun AboutScreen(
         }
     }
 
-    choicePrompt?.let { data ->
-        ChoicePromptSheet(data = data) { picked ->
-            choicePrompt = null
-            choicePromptCallback?.invoke(picked)
-            choicePromptCallback = null
-        }
-    }
-    alertPrompt?.let { data ->
-        AlertPromptSheet(data = data) { ok, input ->
-            alertPrompt = null
-            alertPromptCallback?.invoke(ok, input)
-            alertPromptCallback = null
-        }
-    }
-
     if (showSponsors) {
         SponsorSheet(
             sponsors = sponsors,
@@ -8495,7 +8513,7 @@ private fun AboutScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ChoicePromptSheet(
-    data: com.zex.zexbrowse.browser.ChoicePromptData,
+    data: ChoicePromptData,
     onResult: (Set<Int>?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -8600,7 +8618,7 @@ private fun ChoicePromptSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AlertPromptSheet(
-    data: com.zex.zexbrowse.browser.AlertPromptData,
+    data: AlertPromptData,
     onResult: (Boolean, String?) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)

@@ -538,7 +538,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                     val chosen = picked.filter { it in real.indices }.sorted().map { real[it] }
                     when {
-                        chosen.isEmpty() -> result.complete(prompt.dismiss())
+                        chosen.isEmpty() && (!multiple || picked.isNotEmpty()) -> result.complete(prompt.dismiss())
                         multiple -> result.complete(prompt.confirm(chosen.toTypedArray()))
                         else -> result.complete(prompt.confirm(chosen.first()))
                     }
