@@ -819,4 +819,13 @@
     <string name="sponsors_unavailable">Afdian credentials are not configured</string>
     <string name="sponsors_amount">Total %1$s CNY</string>
     <string name="sponsors_loading">Loading Afdian sponsor data…</string>
+    <string name="storage_scan_title">Scanning storage</string>
+    <string name="storage_scan_cache">Measuring app cache…</string>
+    <string name="storage_scan_downloads">Measuring downloads…</string>
+    <string name="storage_scan_data">Measuring app data…</string>
+    <string name="storage_scan_finishing">Reading device capacity…</string>
+    <string name="time_just_now">Just now</string>
+    <string name="time_minutes_ago">%1$d min ago</string>
+    <string name="time_hours_ago">%1$d h ago</string>
+    <string name="time_days_ago">%1$d d ago</string>
 </resources>

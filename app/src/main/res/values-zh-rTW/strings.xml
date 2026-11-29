@@ -819,4 +819,13 @@
     <string name="sponsors_unavailable">未設定愛發電憑證，無法取得贊助名單</string>
     <string name="sponsors_amount">累計贊助 %1$s 元</string>
     <string name="sponsors_loading">正在載入愛發電贊助者資料…</string>
+    <string name="storage_scan_title">正在掃描儲存空間</string>
+    <string name="storage_scan_cache">正在統計應用程式快取…</string>
+    <string name="storage_scan_downloads">正在統計下載檔案…</string>
+    <string name="storage_scan_data">正在統計應用程式資料…</string>
+    <string name="storage_scan_finishing">正在讀取裝置容量…</string>
+    <string name="time_just_now">剛剛</string>
+    <string name="time_minutes_ago">%1$d 分鐘前</string>
+    <string name="time_hours_ago">%1$d 小時前</string>
+    <string name="time_days_ago">%1$d 天前</string>
 </resources>
