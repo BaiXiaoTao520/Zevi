@@ -159,6 +159,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 待加载地址：因外部链接新建的标签，需等会话挂载到 GeckoView 后再 loadUri，
     // 否则在 open() 后立即 loadUri 会因会话尚未附加而被丢弃（表现为空白新标签）
     private val pendingInitialLoads = HashMap<String, String>()
+    // 期望中的加载：id -> 目标地址。
+    // 断网时 Gecko 不会回调 onLoadError，而是把会话退回 about:blank 只发 PageStart/PageStop，
+    // 只能靠这张表判断「这次导航没落地」，否则页面会一直停在空白页。
+    private val expectedLoads = HashMap<String, String>()
+    // 每个标签最后一次真正加载过的 http(s) 地址。
+    // 加载已确认失败但没有失败网址时，刷新可用它作为后备地址。
+    private val lastRealUrls = HashMap<String, String>()
     private val pendingLoadAttempts = HashMap<String, Int>()
     private val pendingLoadCallbacks = HashMap<String, Runnable>()
     // 已把会话挂到 GeckoView 上的标签 id。
@@ -249,6 +256,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         session.open(runtime)
         if (initialUrl != null) {
             pendingInitialLoads[id] = normalize(initialUrl)
+            expectedLoads[id] = pendingInitialLoads[id]!!
             android.util.Log.d("ZexIntent", "newTab initial url=${pendingInitialLoads[id]} id=$id")
             // Queue the first attempt even if the attachment callback has not arrived.
             schedulePendingLoad(id)
@@ -273,6 +281,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (pendingInitialLoads.containsKey(tab.id)) return false
         // 复用新标签的首次加载链路：视图可能尚未就绪，交由 pendingInitialLoads 重试确保生效
         pendingInitialLoads[tab.id] = normalize(url)
+        expectedLoads[tab.id] = pendingInitialLoads[tab.id]!!
         schedulePendingLoad(tab.id)
         return true
     }
@@ -289,6 +298,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             runCatching { blankIncognito.session.loadUri(target) }
         } else {
             pendingInitialLoads[blankIncognito.id] = target
+            expectedLoads[blankIncognito.id] = target
             pendingLoadAttempts.remove(blankIncognito.id)
             schedulePendingLoad(blankIncognito.id)
         }
@@ -339,6 +349,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 update(id) { it.copy(failed = true, failedUrl = target, errorCode = 0, errorCategory = 0) }
             }
             clearPending(id)
+            expectedLoads.remove(id)
             return
         }
         pendingLoadAttempts[id] = attempt
@@ -360,6 +371,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun cancelPendingLoadCallback(id: String) {
         pendingLoadCallbacks.remove(id)?.let { mainHandler.removeCallbacks(it) }
     }
+
+    /**
+     * 当前是否有可用网络。
+     *
+     * 只用来决定错误页显示「无法访问互联网」还是通用文案——判断失败时按「有网」处理，
+     * 宁可给通用提示，也不要把超时误报成断网。
+     */
+    private fun hasNetwork(): Boolean = runCatching {
+        val cm = getApplication<Application>()
+            .getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    }.getOrDefault(true)
 
     private fun clearPending(id: String) {
         cancelPendingLoadCallback(id)
@@ -456,6 +480,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (url.startsWith("http")) {
                     clearPending(id)
                     cancelPendingFailure(id)
+                    expectedLoads.remove(id)
+                    lastRealUrls[id] = url
+                } else if (url.startsWith("about:") && id !in pendingInitialLoads) {
+                    // 有待加载地址时，初始空白页不能中断重试；若始终未开始加载，由重试耗尽判定失败。
+                    // 期望加载某个地址，结果会话被退回 about:blank：这就是加载失败，
+                    // 但 Gecko 不会补一次 onLoadError。这里直接判定，避免一直空白。
+                    val expected = expectedLoads.remove(id)
+                    if (expected != null) {
+                        cancelPendingFailure(id)
+                        val offline = !hasNetwork()
+                        update(id) { tab ->
+                            if (tab.failed) tab else tab.copy(
+                                failed = true,
+                                failedUrl = expected,
+                                errorCode = if (offline) WebRequestError.ERROR_OFFLINE else 0,
+                                errorCategory = 0,
+                                loading = false,
+                                progress = 0
+                            )
+                        }
+                        return
+                    }
                 }
                 update(id) { tab ->
                     // 加载失败后 Gecko 会导航到 about:blank 之类的内部页；
@@ -478,7 +524,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     // 搜狗等搜索页会自动尝试跳 App，此时当前页仍是正常的结果页，不能换成错误页
                     val currentUrl = tab?.url.orEmpty()
                     val isBlockedExternal = currentUrl.isNotBlank() && isBlockedExternal(id, currentUrl)
-                    if (!isDownloadAbort && !isBlockedExternal) scheduleFailure(id, tab?.url, 0, 0)
+                    val isPendingBlank = id in pendingInitialLoads &&
+                        (currentUrl.isBlank() || currentUrl.startsWith("about:"))
+                    if (!isDownloadAbort && !isBlockedExternal && !isPendingBlank) {
+                        scheduleFailure(id, tab?.url, 0, 0)
+                    }
                 }
             }
             override fun onProgressChange(session: GeckoSession, progress: Int) = update(id) { it.copy(progress = progress) }
@@ -728,6 +778,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             override fun onLocationChange(session: GeckoSession, url: String?, permissions: List<GeckoSession.PermissionDelegate.ContentPermission>, hasUserGesture: Boolean) {
                 if (url != null) {
                     android.util.Log.d("ZexIntent", "onLocationChange id=$id url=$url")
+                    if (url.startsWith("http")) lastRealUrls[id] = url
                     update(id) { tab ->
                         if (tab.restrictedEngine != null || (url.startsWith("about:") && tab.failed)) tab
                         else tab.copy(url = url, risk = connectionSecurity.onLocationChange(url))
@@ -853,7 +904,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun select(id: String) { _selectedId.value = id }
-    fun close(id: String) {
+    private fun clearTabState(id: String) {
         clearPending(id)
         riskyNavigationGate.dismiss(id)
         sessionAttachments.remove(id)
@@ -863,6 +914,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 标签已销毁，它记录的搜索引擎确认状态也一并丢掉：
         // 否则同 id 永不复用但仍会残留，且语义上“关标签 = 结束这次浏览”
         confirmedSearchHosts.remove(id)
+        expectedLoads.remove(id)
+        lastRealUrls.remove(id)
+    }
+
+    fun close(id: String) {
+        clearTabState(id)
         val closing = _tabs.value.firstOrNull { it.id == id }
         runCatching { closing?.session?.close() }
         _tabs.value = _tabs.value.filterNot { it.id == id }
@@ -876,9 +933,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 不再自动补空白标签：真的关空后由界面层展示「暂无标签」。
     fun closeAllNormal() {
         _tabs.value.filter { !it.incognito }.forEach { tab ->
-            riskyNavigationGate.dismiss(tab.id)
-            sessionAttachments.remove(tab.id)
-            confirmedSearchHosts.remove(tab.id)
+            clearTabState(tab.id)
             runCatching { tab.session.close() }
         }
         _tabs.value = _tabs.value.filter { it.incognito }
@@ -886,9 +941,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
     fun closeAllIncognito() {
         _tabs.value.filter { it.incognito }.forEach { tab ->
-            riskyNavigationGate.dismiss(tab.id)
-            sessionAttachments.remove(tab.id)
-            confirmedSearchHosts.remove(tab.id)
+            clearTabState(tab.id)
             runCatching { tab.session.close() }
         }
         _tabs.value = _tabs.value.filterNot { it.incognito }
@@ -906,9 +959,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             return
         }
         incognitoTabs.forEach { tab ->
-            riskyNavigationGate.dismiss(tab.id)
-            sessionAttachments.remove(tab.id)
-            confirmedSearchHosts.remove(tab.id)
+            clearTabState(tab.id)
             runCatching { tab.session.close() }
         }
         _tabs.value = _tabs.value.filterNot { it.incognito }
@@ -1129,10 +1180,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         if (sessionAttachments[targetTab.id] == true) {
             // Stop any earlier retry from replacing this explicit navigation.
             clearPending(targetTab.id)
+            expectedLoads[targetTab.id] = target
             runCatching { targetTab.session.loadUri(target) }
             return
         }
         // 视图尚未挂载：交给待加载重试链，它会在 onPageStart 后自行停止
+        expectedLoads[targetTab.id] = target
         pendingInitialLoads[targetTab.id] = target
         pendingLoadAttempts.remove(targetTab.id)
         schedulePendingLoad(targetTab.id)
@@ -1207,14 +1260,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 手动重试时先清掉待确认失败，避免旧计时器在新一次加载过程中再次弹出错误页
         cancelPendingFailure(tab.id)
         val pending = pendingDownloads[tab.id]
+        val retryUrl = if (tab.failed) {
+            tab.failedUrl.takeIf { it.isNotBlank() }
+                ?: lastRealUrls[tab.id]?.takeIf { tab.url.startsWith("about:") }
+        } else null
         // 标签地址是下载直链（未被加载成页面、会被 onLoadRequest 拒绝）时，刷新按钮改为手动重新触发下载弹窗：
         // 既避免自动重试导致「点取消后反复弹出」，也避免一次性弹框被取消后「再也弹不出来」。
         if (pending != null) {
             notifyExternalDownload(pending)
-        } else if (tab.failed && tab.failedUrl.isNotBlank()) {
+        } else if (retryUrl != null) {
             // 加载失败后 Gecko 已把会话地址改成 about:blank，直接 reload 只会重载空白页；
             // 必须重新加载失败的原始网址，否则错误页里的「重新加载」和工具栏重试都会变白屏。
-            tab.session.loadUri(tab.failedUrl)
+            expectedLoads[tab.id] = retryUrl
+            tab.session.loadUri(retryUrl)
         } else {
             tab.session.reload()
         }
@@ -1465,7 +1523,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         forceDarkApplication().let { app ->
             if (app.onMemoryPressure != null) app.onMemoryPressure = null
         }
-        runCatching { confirmedSearchHosts.clear() }
+        _tabs.value.forEach { clearTabState(it.id) }
         _tabs.value.forEach { it.session.close() }
         super.onCleared()
     }
