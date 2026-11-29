@@ -228,7 +228,6 @@
     <string name="s198">Directory</string>
     <string name="s199">Download location</string>
     <string name="s200">Download path</string>
-    <string name="s201">APK SHA-256 check</string>
     <string name="s202">Verification</string>
     <string name="s203">Hash</string>
     <string name="s204">Security</string>
@@ -372,7 +371,6 @@
     <string name="s343">Use GPU composition (SurfaceView) for smoother scrolling and animation. On some devices this increases power use or heat; turn it off to use the compatible renderer.</string>
     <string name="s344">Downloads</string>
     <string name="s345">View download progress and history</string>
-    <string name="s346">Compute a hash when downloading APKs</string>
     <string name="s347">External folder (not set)</string>
     <string name="s348">When on, unadapted pages are forced dark to remove white backgrounds; when off, pages follow their own and the system\'s preference.</string>
     <string name="s349">Search and browsing</string>
@@ -424,9 +422,6 @@
     <string name="s395">Save as</string>
     <string name="s396">Download link copied</string>
     <string name="s397">Copy download link</string>
-    <string name="s398">SHA-256 is computed automatically after the APK downloads.</string>
-    <string name="s399">Official SHA-256 (optional)</string>
-    <string name="s400">Match or mismatch is shown after downloading</string>
     <string name="s401">Version %1$s (%2$s)</string>
     <string name="s402">This project is open source under the Mozilla Public License 2.0 (MPL-2.0). GeckoView and related components follow Mozilla\'s respective licenses. Jetpack Compose, Material 3 and AndroidX libraries follow their own licenses.</string>
     <string name="s403">GitHub repository</string>

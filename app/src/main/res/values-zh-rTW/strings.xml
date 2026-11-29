@@ -228,7 +228,6 @@
     <string name="s198">目錄</string>
     <string name="s199">下載位置</string>
     <string name="s200">下載路徑</string>
-    <string name="s201">APK SHA-256 驗證</string>
     <string name="s202">驗證</string>
     <string name="s203">雜湊</string>
     <string name="s204">安全</string>
@@ -372,7 +371,6 @@
     <string name="s343">使用 GPU 合成圖層（SurfaceView）提升捲動與動畫流暢度；部分機型開啟後耗電或發熱較高，可關閉改用相容轉譯</string>
     <string name="s344">下載設定</string>
     <string name="s345">查看下載進度與紀錄</string>
-    <string name="s346">下載 APK 時計算雜湊值</string>
     <string name="s347">外部目錄（未設定）</string>
     <string name="s348">開啟後強制變暗未套用的網頁以去除白底；關閉後網頁依自身與系統偏好轉譯</string>
     <string name="s349">搜尋與瀏覽</string>
@@ -424,9 +422,6 @@
     <string name="s395">儲存檔案名稱</string>
     <string name="s396">已複製下載連結</string>
     <string name="s397">複製下載連結</string>
-    <string name="s398">APK 下載完成後將自動計算 SHA-256。</string>
-    <string name="s399">官方 SHA-256（選填）</string>
-    <string name="s400">下載後會顯示相符或不相符結果</string>
     <string name="s401">版本 %1$s（%2$s）</string>
     <string name="s402">本專案採用 Mozilla Public License 2.0 (MPL-2.0) 開源。GeckoView 及其相關元件遵循 Mozilla 的相應開源授權。Jetpack Compose、Material 3 和 AndroidX 程式庫遵循各自授權條款。</string>
     <string name="s403">GitHub 儲存庫</string>
