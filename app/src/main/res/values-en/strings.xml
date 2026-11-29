@@ -823,4 +823,7 @@
     <string name="time_minutes_ago">%1$d min ago</string>
     <string name="time_hours_ago">%1$d h ago</string>
     <string name="time_days_ago">%1$d d ago</string>
+    <string name="prompt_choice_title">Choose an option</string>
+    <string name="prompt_choice_empty">This list has no options</string>
+    <string name="prompt_alert_title">Page dialog</string>
 </resources>

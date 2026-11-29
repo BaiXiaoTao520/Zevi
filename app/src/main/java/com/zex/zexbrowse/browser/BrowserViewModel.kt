@@ -55,7 +55,27 @@ internal fun <T> selectedOrSingleReusableTab(tabs: List<T>, selected: T?, isReus
     selected?.takeIf(isReusable) ?: tabs.singleOrNull(isReusable)
 
 data class BrowserTab(val id: String = UUID.randomUUID().toString(), val session: GeckoSession, val incognito: Boolean, val title: String = "", val url: String = "", val progress: Int = 0, val loading: Boolean = false, val failed: Boolean = false, val failedUrl: String = "", val errorCode: Int = 0, val errorCategory: Int = 0, val preview: Bitmap? = null, val canGoBack: Boolean = false, val canGoForward: Boolean = false, val risk: SecurityScanner.RiskAssessment = SecurityScanner.RiskAssessment(), /** 命中受限的大陆搜索引擎时记录主域名，非空则展示二次确认页 */ val restrictedEngine: String? = null, val beforeRestrictedUrl: String = "", /** 命中假冒站点时记录主机名，非空则展示禁止访问页（不给继续访问） */ val fakeSite: String? = null)
-// 下载响应体临时捕获结果：bin 为数据文件，done/fail 为完成标记
+/** 网页选择框的快照：界面只依赖这些字段，不直接接触 GeckoView 类型 */
+data class ChoicePromptData(
+    /** 可选项文案，已剔除分隔线与禁用项 */
+    val labels: List<String>,
+    /** 当前选中项在本列表中的下标 */
+    val selected: Set<Int>,
+    /** true = 复选框组，false = 下拉/单选 */
+    val multiple: Boolean
+)
+
+/** 网页对话框的种类：alert() / confirm() / prompt() */
+enum class AlertPromptKind { ALERT, CONFIRM, TEXT }
+
+/** 网页对话框的快照 */
+data class AlertPromptData(
+    val message: String,
+    val kind: AlertPromptKind,
+    /** 仅 prompt() 有值，作为输入框的初始内容 */
+    val inputDefault: String?
+)
+
 class BrowserViewModel(application: Application) : AndroidViewModel(application) {
     private val runtime = (application as ZeviApplication).runtime
     private fun forceDarkApplication() = getApplication<Application>() as ZeviApplication
@@ -99,6 +119,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 界面层注入：网页请求选择文件（<input type="file"> 等）时回调。
     // 参数：mimeTypes（可为空）、是否允许多选、结果回调（用户选中的文件 URI，取消为 null）。
     var filePickerHandler: ((Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit)? = null
+    // 界面层注入：网页弹选择框（<select>、单选、复选框组）时回调。
+    // 第二个参数是结果回调：选中的下标集合，null 表示用户取消。
+    var choicePromptHandler: ((ChoicePromptData, (Set<Int>?) -> Unit) -> Unit)? = null
+    // 界面层注入：网页弹对话框（alert / confirm / prompt）时回调。
+    // 第二个参数是结果回调：是否确认、prompt 的输入内容。
+    var alertPromptHandler: ((AlertPromptData, (Boolean, String?) -> Unit) -> Unit)? = null
     // 界面层注入：网页请求打开外部应用（非 http(s) 的自定义 scheme 等）时回调，由界面弹窗询问用户是否允许跳转。
     // 是否询问由用户在「网页权限管理 → 跳转至外部 APP 权限」中的策略决定。
     var externalAppHandler: ((String) -> Unit)? = null
@@ -463,6 +489,117 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 handler(prompt.mimeTypes, prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) { uris ->
                     if (uris == null || uris.isEmpty()) result.complete(prompt.dismiss())
                     else result.complete(prompt.confirm(getApplication<Application>(), uris))
+                }
+                return result
+            }
+
+            /**
+             * 网页选择框：<select> 下拉、单选、复选框组。
+             *
+             * 不实现这个方法时，Gecko 的请求会被静默丢弃——表现就是「点下拉框没反应」。
+             * 分隔线与禁用项不参与选择，但要保留它们到真实 Choice 的映射，
+             * 否则回传的选项会错位。
+             */
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val handler = choicePromptHandler
+                if (handler == null) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                val labels = mutableListOf<String>()
+                val real = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
+                prompt.choices.forEach choiceLoop@{ choice ->
+                    if (choice.separator || choice.disabled) return@choiceLoop
+                    val group = choice.items
+                    if (group == null) {
+                        labels += choice.label
+                        real += choice
+                    } else {
+                        // <optgroup>：分组名本身不可选，把子项平铺进列表。
+                        // 不展开的话，分组名会变成一个假选项，组里的真实选项反而看不到。
+                        group.forEach childLoop@{ child ->
+                            if (child.separator || child.disabled) return@childLoop
+                            labels += child.label
+                            real += child
+                        }
+                    }
+                }
+                val multiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
+                // 选中状态挂在每个 Choice 上，不是 prompt 上的下标
+                val selected = real.indices.filter { real[it].selected }.toSet()
+                handler(ChoicePromptData(labels, selected, multiple)) { picked ->
+                    if (picked == null) {
+                        result.complete(prompt.dismiss())
+                        return@handler
+                    }
+                    val chosen = picked.filter { it in real.indices }.sorted().map { real[it] }
+                    when {
+                        chosen.isEmpty() && (!multiple || picked.isNotEmpty()) -> result.complete(prompt.dismiss())
+                        multiple -> result.complete(prompt.confirm(chosen.toTypedArray()))
+                        else -> result.complete(prompt.confirm(chosen.first()))
+                    }
+                }
+                return result
+            }
+
+            /** alert()：纯提示，只能确认或关闭 */
+            override fun onAlertPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AlertPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val handler = alertPromptHandler
+                if (handler == null) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                // 官方文档明确 AlertPrompt「只能被关闭，不能被确认」，这里统一 dismiss
+                handler(AlertPromptData(prompt.message.orEmpty(), AlertPromptKind.ALERT, null)) { _, _ ->
+                    result.complete(prompt.dismiss())
+                }
+                return result
+            }
+
+            /** confirm()：两个按钮，返回值决定 confirm() 的布尔结果 */
+            override fun onButtonPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ButtonPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val handler = alertPromptHandler
+                if (handler == null) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                handler(AlertPromptData(prompt.message.orEmpty(), AlertPromptKind.CONFIRM, null)) { ok, _ ->
+                    result.complete(
+                        if (ok) {
+                            prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.POSITIVE)
+                        } else {
+                            prompt.confirm(GeckoSession.PromptDelegate.ButtonPrompt.Type.NEGATIVE)
+                        }
+                    )
+                }
+                return result
+            }
+
+            /** prompt()：带输入框，确认时把文本回传给网页 */
+            override fun onTextPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.TextPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+                val handler = alertPromptHandler
+                if (handler == null) {
+                    result.complete(prompt.dismiss())
+                    return result
+                }
+                handler(AlertPromptData(prompt.message.orEmpty(), AlertPromptKind.TEXT, prompt.defaultValue)) { ok, input ->
+                    result.complete(if (ok) prompt.confirm(input.orEmpty()) else prompt.dismiss())
                 }
                 return result
             }
