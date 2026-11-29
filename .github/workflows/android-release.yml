@@ -3,8 +3,8 @@ name: Android Release 构建发布
 # 推送到 main 即自动构建并发布正式版：打 SSH 签名标签、创建 GitHub Release、
 # 同步镜像站。同版本重复发布会替换旧 Release 与标签，不会因标签已存在而失败。
 # 手动触发用于重跑，行为与推送完全一致，不需要额外确认输入。
-# 版本号带 -beta / -rc 等后缀时本工作流整体跳过，测试版只走 android-beta.yml，
-# 避免把预发布版本当成正式版发出去。
+# 版本号带 -beta / -rc 等后缀时不发正式版，改为自动调用 android-beta.yml 构建测试包，
+# 产物只留在 Actions，不打标签、不建 Release、不同步镜像站。
 on:
   push:
     branches: ["main"]
@@ -20,7 +20,7 @@ permissions:
   actions: write
 
 jobs:
-  # 先判断版本号是不是预发布：是的话 release 整个 job 跳过，产物只由 beta 通道产出
+  # 先判断版本号是不是预发布：是的话 release 跳过，交给下面的 beta job
   gate:
     name: 判断是否为预发布版本
     runs-on: ubuntu-latest
@@ -187,3 +187,13 @@ jobs:
         run: |
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f tag="$RELEASE_TAG"
+
+  # 预发布版本：不发布正式版，直接复用 beta 工作流构建测试包。
+  # 用 workflow_call 而不是 gh workflow run，是为了让结果留在同一次运行里——
+  # 分成两个运行的话，这个运行显示成功，真正的构建结果在另一个页面上，很容易漏看。
+  beta:
+    name: 预发布版本自动构建 Beta
+    needs: gate
+    if: needs.gate.outputs.prerelease == 'true'
+    uses: ./.github/workflows/android-beta.yml
+    secrets: inherit
