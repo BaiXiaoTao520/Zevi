@@ -4729,10 +4729,16 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, onI
                             Text(tab.url.ifEmpty { stringResource(R.string.s107) }, maxLines = 1, style = MaterialTheme.typography.bodySmall)
                         }
                         IconButton(onClick = {
+                            // 普通模式的最后一个标签不关空：清空网页后补一个空白标签，
+                            // 回到新标签页。直接关掉会让浏览页停在「有地址栏、没内容」的白页，
+                            // 而用户要的是「回到新标签页」。
+                            val lastNormalTab = !incognitoOnly && viewModel.tabs.value.count { !it.incognito } == 1
                             viewModel.close(tab.id)
-                            // 关掉最后一个标签后直接回首页，不在标签页停留空列表；
-                            // 无痕页签下同样退出无痕并清 Cookie/缓存，不能落到普通标签页
-                            if (viewModel.tabs.value.isEmpty()) {
+                            if (lastNormalTab) {
+                                viewModel.newTab()
+                                onBackToHome()
+                            } else if (viewModel.tabs.value.isEmpty()) {
+                                // 无痕：最后一个标签关掉后退出无痕并清 Cookie/缓存，不能落到普通标签页
                                 if (incognitoOnly) onExitIncognito() else onBackToHome()
                             } else if (incognitoOnly && viewModel.tabs.value.none { it.incognito }) {
                                 onExitIncognito()
