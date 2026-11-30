@@ -52,9 +52,25 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
     /** 任务被主动停下：是暂停还是取消，由数据库里的状态标记决定 */
     private class PauseOrCancel : Exception()
 
-    /** 界面层点「暂停」时会先把记录置为 paused， Worker 据此区分暂停与取消 */
-    private suspend fun recordIsPauseRequested(id: String): Boolean =
-        database.downloadDao().find(id)?.status == "paused"
+    /**
+     * 任务被停下时的收尾。
+     *
+     * 不能只看 isStopped：进程被回收、系统限制后台时 WorkManager 也会停掉任务，
+     * 那并不是用户取消。只有数据库里已经写成 cancelled（界面点取消时先写库）
+     * 才算真的取消；其余情况一律按「中断」处理，保留进度并标为可继续——
+     * 否则网络中断会被误报成「下载已取消」。
+     */
+    private suspend fun settleStopped(id: String, downloaded: Long?, total: Long, uri: Uri) {
+        when (database.downloadDao().find(id)?.status) {
+            // 用户已取消：界面侧已显示状态并删过文件，这里只兜底清一次半成品
+            "cancelled" -> deletePartialFile(uri)
+            // Output hasn't been opened yet, so keep the persisted resume state.
+            else -> {
+                if (downloaded == null) database.downloadDao().pause(id)
+                else savePausedProgress(id, downloaded, total, uri)
+            }
+        }
+    }
 
     /**
      * 暂停时把真实进度写回记录，否则续传会从 0 重新开始。
@@ -107,7 +123,7 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         var call: okhttp3.Call? = null
         var cancellationHandle: kotlinx.coroutines.DisposableHandle? = null
         // 声明在 try 之外：暂停时要把它写回记录，否则续传会从 0 重新开始
-        var downloadedBytes = 0L
+        var downloadedBytes: Long? = null
         var totalBytes = -1L
         try {
             if (uri.scheme == "file") internalTarget(uri)
@@ -137,15 +153,7 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
             if (!partial) startOffset = 0L
             val length = body.contentLength()
             total = if (length > 0) length + startOffset else -1L
-            totalBytes = total
-            // 存下 ETag，下次续传时用 If-Range 校验，避免服务器换了文件还硬拼
-            val etag = response.header("ETag").orEmpty()
-            if (etag.isNotBlank() && etag != record.etag) {
-                database.downloadDao().updateEtag(id, etag)
-            }
-
             var downloaded = startOffset
-            downloadedBytes = startOffset
             var lastProgress = -1
             var lastNotifyAt = 0L
             val digest = MessageDigest.getInstance("SHA-256")
@@ -181,8 +189,15 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
                 applicationContext.contentResolver.openOutputStream(uri, mode)
                     ?: error(applicationContext.getString(R.string.dl_err_cannot_write))
             }
+            downloadedBytes = startOffset
+            totalBytes = total
             input!!.use { streamIn ->
                 output.buffered().use { stream ->
+                    // 存下 ETag，下次续传时用 If-Range 校验，避免服务器换了文件还硬拼
+                    val etag = response.header("ETag").orEmpty()
+                    if (etag.isNotBlank() && etag != record.etag) {
+                        database.downloadDao().updateEtag(id, etag)
+                    }
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
                         if (isStopped) {
@@ -222,32 +237,29 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
             notifyFinished(id, displayName, status == "completed")
             Result.success()
         } catch (stopped: PauseOrCancel) {
-            // 暂停与取消都表现为任务被停下，区别在于记录状态：
-            // 暂停保留已下载字节数以便续传，取消则连同文件一起清掉。
-            withContext(NonCancellable) {
-                if (recordIsPauseRequested(id)) {
-                    // 先把真实进度写回，否则续传会从 0 开始
-                    savePausedProgress(id, downloadedBytes, totalBytes, uri)
-                } else {
-                    database.downloadDao().finishWithMessage(id, "cancelled", applicationContext.getString(R.string.dl_err_cancelled))
-                    deletePartialFile(uri)
-                }
-            }
+            // 暂停与取消都表现为任务被停下，区别由记录状态决定，不看 isStopped
+            withContext(NonCancellable) { settleStopped(id, downloadedBytes, totalBytes, uri) }
             return@withContext Result.success()
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) {
-                if (recordIsPauseRequested(id)) {
-                    savePausedProgress(id, downloadedBytes, totalBytes, uri)
-                } else {
-                    database.downloadDao().finishWithMessage(id, "cancelled", applicationContext.getString(R.string.dl_err_cancelled))
-                    deletePartialFile(uri)
-                }
-            }
+            withContext(NonCancellable) { settleStopped(id, downloadedBytes, totalBytes, uri) }
             throw cancelled
         } catch (error: Throwable) {
-            val cancelled = isStopped
-            database.downloadDao().finishWithMessage(id, if (cancelled) "cancelled" else "failed", if (cancelled) applicationContext.getString(R.string.dl_err_cancelled) else (error.message ?: applicationContext.getString(R.string.dl_err_unknown)))
-            if (!cancelled) notifyFinished(id, displayName, false)
+            withContext(NonCancellable) {
+                when {
+                    // 用户已取消：状态与文件都已由界面侧处理，这里不再覆盖
+                    database.downloadDao().find(id)?.status == "cancelled" -> Unit
+                    // 被系统停掉（进程回收、后台限制）：按中断处理，保留进度可继续
+                    isStopped -> settleStopped(id, downloadedBytes, totalBytes, uri)
+                    else -> {
+                        database.downloadDao().finishWithMessage(
+                            id,
+                            "failed",
+                            error.message ?: applicationContext.getString(R.string.dl_err_unknown)
+                        )
+                        notifyFinished(id, displayName, false)
+                    }
+                }
+            }
             Result.failure()
         } finally {
             runCatching { input?.close() }

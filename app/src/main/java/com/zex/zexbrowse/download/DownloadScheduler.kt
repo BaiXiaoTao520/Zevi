@@ -10,6 +10,7 @@ import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
 import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
@@ -36,22 +37,37 @@ class DownloadScheduler(private val context: Context) {
      * Room 写入与 WorkManager 入队，放在调用方（如界面层的 Main 协程）执行
      * 会卡住主线程，表现为“点下载后界面顿一下”。
      */
-    suspend fun enqueue(url: String, fileName: String, expectedHash: String, useExternalDirectory: Boolean, externalTreeUri: String): String = withContext(Dispatchers.IO) {
+    suspend fun enqueue(
+        url: String,
+        fileName: String,
+        expectedHash: String,
+        useExternalDirectory: Boolean,
+        externalTreeUri: String,
+        replacing: DownloadEntity? = null
+    ): String = withContext(Dispatchers.IO) {
         // The caller supplies the name approved by the user. Do not resolve it again here.
         val finalName = fileName
         val id = UUID.randomUUID().toString()
         val (target, targetName) = createTargetUri(finalName, id, useExternalDirectory, externalTreeUri)
+        val entity = DownloadEntity(
+            id = id,
+            fileName = targetName,
+            sourceUrl = url,
+            targetUri = target.toString(),
+            expectedSha256 = expectedHash.trim(),
+            ownsTarget = true
+        )
         try {
-            database.downloadDao().save(
-                DownloadEntity(
-                    id = id,
-                    fileName = targetName,
-                    sourceUrl = url,
-                    targetUri = target.toString(),
-                    expectedSha256 = expectedHash.trim(),
-                    ownsTarget = true
-                )
-            )
+            if (replacing != null) {
+                // 删旧与插新必须在同一个事务里：分两次写的话，列表会先出现
+                // 「旧记录 + 新记录」两条同名下载，再掉回一条，用户看到的就是闪一下的重复记录。
+                database.withTransaction {
+                    database.downloadDao().delete(replacing.id)
+                    database.downloadDao().save(entity)
+                }
+            } else {
+                database.downloadDao().save(entity)
+            }
             val input = Data.Builder()
                 .putString(BrowserDownloadWorker.KEY_ID, id)
                 .putString(BrowserDownloadWorker.KEY_URL, url)
@@ -65,6 +81,8 @@ class DownloadScheduler(private val context: Context) {
             withContext(NonCancellable) {
                 try {
                     database.downloadDao().delete(id)
+                    // 入队失败要把旧记录补回去，否则用户连重试入口都没了
+                    if (replacing != null) database.downloadDao().save(replacing)
                 } catch (cleanupFailure: Exception) {
                     failure.addSuppressed(cleanupFailure)
                 } finally {
@@ -146,12 +164,12 @@ class DownloadScheduler(private val context: Context) {
                     originalFileName(record.fileName, id),
                     record.expectedSha256,
                     useExternalDirectory,
-                    externalTreeUri
+                    externalTreeUri,
+                    replacing = record
                 )
             }.getOrNull() ?: return@withLock false
-            // 旧记录与旧文件此刻才清：新任务已经落库，清掉不会让用户失去重试入口
+            // 旧记录已在入队时随新记录一起原子替换掉，这里只剩旧文件要清
             if (record.ownsTarget) deleteTarget(Uri.parse(record.targetUri))
-            database.downloadDao().delete(id)
             created.isNotBlank()
         }
     }

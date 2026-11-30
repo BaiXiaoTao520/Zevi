@@ -5199,13 +5199,18 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                     overflow = TextOverflow.Ellipsis
                 )
                 // 状态行：完成且无错误时不显示任何状态文字（不写「下载成功」）；
-                // 失败只给一句带出路的提示，不在这里倾倒日志；
+                // 失败直接给出原因（如「服务器返回 HTTP 404」），不再让用户去「更多 → 查看日志」里找；
+                // 原因本身为空时才退回「可在更多中查看日志」的提示，日志面板仍保留完整诊断信息；
                 // 用户自己取消的只说「下载已取消」，用普通文字色，不营造错误观感；
                 // 跑满且哈希校验通过后明确告知「下载已完成」，不再什么都不显示
                 val subtitle = when {
                     completed -> stringResource(R.string.dl_done_hint)
                     cancelled -> stringResource(R.string.dl_err_cancelled)
-                    failed -> stringResource(R.string.dl_failed_hint)
+                    failed -> when {
+                        item.errorMessage.isNotBlank() -> item.errorMessage
+                        item.status == "hash_mismatch" -> stringResource(R.string.dl_status_hash_mismatch)
+                        else -> stringResource(R.string.dl_failed_hint)
+                    }
                     running || paused -> downloadStatus(context, item)
                     else -> null
                 }
@@ -5231,6 +5236,20 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                // 已完成：补一行文件大小。放在下载时间上方——
+                // 大小是文件本身的属性，时间和它并列时，先看大小再看时间更自然。
+                if (completed) {
+                    val size = if (item.totalBytes > 0L) item.totalBytes else item.downloadedBytes
+                    if (size > 0L) {
+                        Text(
+                            stringResource(R.string.dl_file_size, formatBytes(context, size)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 // 下载时间：一个月内给相对时间，超过就换成具体日期与时间，
                 // 只写「几个月前」没法核对到底是哪一次。
@@ -8540,6 +8559,10 @@ private fun DownloadDialog(url: String, onDownload: (String) -> Unit, onDismiss:
         if (resolved != null) fileName = resolved
         resolving = false
     }
+    // 文件大小：下载前先探一次，让用户知道要占多少空间。
+    // 拿不到（网盘入口页、服务器不给 Content-Length）就保持 0，不显示这一行。
+    var sizeBytes by remember(url) { mutableStateOf(0L) }
+    LaunchedEffect(url) { sizeBytes = DownloadFileName.resolveSize(url) }
     AppDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Default.Download,
@@ -8562,6 +8585,14 @@ private fun DownloadDialog(url: String, onDownload: (String) -> Unit, onDismiss:
                     supportingText = { if (!DownloadTarget.isValidName(fileName)) Text(stringResource(R.string.dl_err_invalid_name)) },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (sizeBytes > 0L) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.dl_file_size, formatBytes(context, sizeBytes)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { copyDownloadLink(context, url); Toast.makeText(context, context.getString(R.string.toast_link_copied), Toast.LENGTH_SHORT).show() }) { Text(stringResource(R.string.s397)) }
             }

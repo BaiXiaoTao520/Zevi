@@ -81,7 +81,7 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
-    @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloaded, totalBytes = :total WHERE id = :id")
+    @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloaded, totalBytes = :total WHERE id = :id AND status != 'cancelled'")
     suspend fun updateProgress(id: String, status: String, progress: Int, downloaded: Long, total: Long)
 
     @Query("UPDATE downloads SET status = :status, progress = 100, sha256 = :sha256, errorMessage = '' WHERE id = :id")
@@ -98,7 +98,7 @@ interface DownloadDao {
     suspend fun findBySourceUrl(url: String): DownloadEntity?
 
     /** 暂停：保留已下载字节数，状态标为 paused，界面据此显示「继续」 */
-    @Query("UPDATE downloads SET status = 'paused', errorMessage = '' WHERE id = :id")
+    @Query("UPDATE downloads SET status = 'paused', errorMessage = '' WHERE id = :id AND status != 'cancelled'")
     suspend fun pause(id: String)
 
     /** 续传前把已落盘的偏移与 ETag 写回，状态恢复为等待下载 */

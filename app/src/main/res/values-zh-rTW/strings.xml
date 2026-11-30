@@ -561,6 +561,7 @@
     <string name="dl_status_downloading">正在下載</string>
     <string name="dl_status_paused">已暫停</string>
     <string name="dl_status_completed">下載完成</string>
+    <string name="dl_file_size">檔案大小：%1$s</string>
     <string name="dl_status_hash_mismatch">雜湊不符（檔案可能損毀或被竄改）</string>
     <string name="dl_status_cancelled">已取消</string>
     <string name="dl_status_failed">下載失敗</string>
