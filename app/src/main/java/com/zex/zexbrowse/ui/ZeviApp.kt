@@ -4000,7 +4000,8 @@ private fun BrowserToolboxSheet(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ToolboxCard(
-                    stringResource(if (bookmarked) R.string.s099 else R.string.s097),
+                    // 已收藏显示「删除书签」，未收藏显示「添加书签」，文字与图标必须同步
+                    stringResource(if (bookmarked) R.string.s097 else R.string.s099),
                     if (bookmarked) Icons.Default.BookmarkRemove else Icons.Default.BookmarkAdd,
                     Modifier.weight(1f)
                 ) { run(onToggleBookmark) }

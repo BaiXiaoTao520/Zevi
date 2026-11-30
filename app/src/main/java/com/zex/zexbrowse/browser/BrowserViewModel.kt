@@ -166,6 +166,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 每个标签最后一次真正加载过的 http(s) 地址。
     // 加载已确认失败但没有失败网址时，刷新可用它作为后备地址。
     private val lastRealUrls = HashMap<String, String>()
+    // 本次导航的文档是否真的渲染出来了。
+    // 判断加载失败时不能看「进度跑满、不在加载中」：断网时 Gecko 同样会把 PageStop 报成成功，
+    // 进度也是满的，和正常加载完完全一样。唯一可靠的区别是有没有合成过首帧。
+    private val compositedDocs = HashMap<String, Boolean>()
     private val pendingLoadAttempts = HashMap<String, Int>()
     private val pendingLoadCallbacks = HashMap<String, Runnable>()
     // 已把会话挂到 GeckoView 上的标签 id。
@@ -403,12 +407,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val task = Runnable {
             pendingFailures.remove(id)
             val tab = _tabs.value.firstOrNull { it.id == id }
-            // 页面已真正加载成功（进度跑满且仍在同一条 http(s) 地址）时，丢弃这次失败。
-            // 这类 abort 来自页面内的推广跳转，不代表当前页面不能用。
-            if (tab != null && !tab.loading && tab.progress >= 100 && tab.url.startsWith("http") && !tab.failed) {
-                android.util.Log.d("ZexIntent", "skipFailure id=$id url=${tab.url} 页面已加载完成")
+            // 页面文档真的渲染出来了才丢弃这次失败：这类 abort 来自页面内的推广跳转，
+            // 不代表当前页面不能用。
+            // 不能再用「进度跑满 + 不在加载中」判断——断网时 Gecko 一样这么报，
+            // 于是真正的失败被当成成功丢掉，错误页永远不出现。
+            if (tab != null && compositedDocs[id] == true && !tab.failed) {
+                android.util.Log.d("ZexIntent", "skipFailure id=$id url=${tab.url} 文档已渲染")
                 return@Runnable
             }
+            android.util.Log.d("ZexIntent", "showFailure id=$id uri=$uri code=$errorCode composited=${compositedDocs[id]}")
             update(id) { it.copy(failed = true, failedUrl = uri ?: it.url, errorCode = errorCode, errorCategory = errorCategory) }
         }
         pendingFailures[id] = task
@@ -482,6 +489,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     cancelPendingFailure(id)
                     expectedLoads.remove(id)
                     lastRealUrls[id] = url
+                    compositedDocs[id] = false
                 } else if (url.startsWith("about:") && id !in pendingInitialLoads) {
                     // 有待加载地址时，初始空白页不能中断重试；若始终未开始加载，由重试耗尽判定失败。
                     // 期望加载某个地址，结果会话被退回 about:blank：这就是加载失败，
@@ -785,8 +793,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
+            override fun onFirstComposite(session: GeckoSession) {
+                compositedDocs[id] = true
+            }
             // 记录失败的具体错误码与分类，供错误页展示原因；返回 null 表示不自定义错误页，交回 Gecko 默认处理。
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+                android.util.Log.d("ZexIntent", "onLoadError id=$id uri=$uri code=${error.code} category=${error.category}")
                 // 已收到下载信号时，Gecko 会因导航被下载接管而回调 onLoadError，
                 // 这并非真正的加载失败，不能弹错误页。
                 val pendingDownload = pendingDownloads[id]
@@ -916,6 +928,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         confirmedSearchHosts.remove(id)
         expectedLoads.remove(id)
         lastRealUrls.remove(id)
+        compositedDocs.remove(id)
     }
 
     fun close(id: String) {
