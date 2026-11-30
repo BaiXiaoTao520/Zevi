@@ -1082,6 +1082,19 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val page = navStack.last()
     val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
     val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
+    // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
+    // 从首页进来的话单纯 goBack 会退回首页、看不到刚选的标签；
+    // 从浏览页进来的话直接出栈即可，不能再压一层 BROWSER，否则返回键会重复。
+    val openBrowser: () -> Unit = {
+        val withoutTabs = navStack.dropLast(1)
+        if (withoutTabs.lastOrNull() == Page.BROWSER) {
+            navForward = false
+            navStack = withoutTabs
+        } else {
+            navForward = true
+            navStack = withoutTabs + Page.BROWSER
+        }
+    }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
     // 只退一层会停在已失效的高级页，看起来像没退干净。
     val exitDebugMode: () -> Unit = {
@@ -1261,8 +1274,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 是否正在由侧滑手势完成返回：为 true 时不播放 AnimatedContent 自带的横向切换动画，
     // 否则会与整页位移叠加，出现「旧页面停留片刻再滑走」的双重动画。
     var predictivePop by remember { mutableStateOf(false) }
-    // Recreate the page transition when exiting the last private tab, so the
-    // outgoing browser cannot attach the normal session during its exit animation.
+    // Recreate the page transition when closing a tab from an error page, so the
+    // outgoing browser cannot attach the next selected session during its exit animation.
     var browserExitReset by remember { mutableStateOf(0) }
     // 手势进行中：true 时下层渲染目标页，使页面滑走时露出的是真实的目标页而非空白
     var backActive by remember { mutableStateOf(false) }
@@ -1455,6 +1468,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 tabsEntryIncognito = tabsEntryIncognito,
                                 onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
+                                openBrowser = openBrowser,
                                 resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
                                 resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
                                 goBack = goBack,
@@ -1540,6 +1554,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 tabsEntryIncognito = tabsEntryIncognito,
                                 onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
+                                openBrowser = openBrowser,
                                 resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
                                 resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
                                 goBack = goBack,
@@ -1689,6 +1704,7 @@ private fun PageContent(
     tabsEntryIncognito: Boolean,
     onTabsEntryIncognitoChange: (Boolean) -> Unit,
     navigate: (Page) -> Unit,
+    openBrowser: () -> Unit,
     resetToHome: () -> Unit,
     resetToHomeImmediately: () -> Unit,
     goBack: () -> Unit,
@@ -1753,13 +1769,15 @@ private fun PageContent(
             incognitoEntry = tabsEntryIncognito,
             onIncognitoOnlyChange = onTabsIncognitoChange,
             onBack = goBack,
+            onSelectTab = { id -> browserViewModel.select(id); openBrowser() },
             onExitIncognito = resetToHome,
             onBackToHome = resetToHome,
             // 与浏览器工具栏的「新建标签」弹窗行为保持一致：
             // 选普通 → 新建空白标签并回到浏览页；选无痕 → 新建无痕标签并进入完整无痕页
             onNewTab = { incognito ->
                 browserViewModel.newTab(incognito = incognito)
-                if (incognito) navigate(Page.INCOGNITO) else navigate(Page.BROWSER)
+                // 普通新标签同样要替换掉标签管理页，否则返回键会先回到标签管理
+                if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
         )
         Page.SETTINGS -> SettingsScreen(
@@ -4447,16 +4465,13 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                     // 因此 failed 在拦截时恒为 false。
                     val fakeSite = selectedTab.fakeSite
                     val restricted = selectedTab.restrictedEngine
-                    // 完整报错页的「返回首页」：普通模式只回首页，标签原样保留
-                    // （用户点标签还能回到这个页面重试）。
-                    // 无痕必须退出无痕，否则会停在普通首页而把无痕会话留在后台。
+                    // 完整报错页的「返回首页」：关闭当前标签并回首页。
+                    // 这个标签本身就不可恢复，留着只会让用户下次点标签又回到报错页。
+                    // 关闭标签前先重置页面，避免退出动画显示切换后的标签。
                     val backHomeAndClose: () -> Unit = {
-                        if (selectedTab.incognito) {
-                            onReturnHomeImmediately()
-                            viewModel.close(selectedTab.id)
-                        } else {
-                            onAllTabsClosed()
-                        }
+                        onReturnHomeImmediately()
+                        viewModel.close(selectedTab.id)
+                        if (!selectedTab.incognito) onAllTabsClosed()
                     }
                     if (fakeSite != null) {
                         // 假冒站点：只有返回首页，没有继续访问
@@ -4664,7 +4679,7 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
 }
 
 @Composable
-private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, incognitoEntry: Boolean, onIncognitoOnlyChange: (Boolean) -> Unit, onBack: () -> Unit, onExitIncognito: () -> Unit, onBackToHome: () -> Unit, onNewTab: (Boolean) -> Unit) {
+private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, incognitoEntry: Boolean, onIncognitoOnlyChange: (Boolean) -> Unit, onBack: () -> Unit, onSelectTab: (String) -> Unit, onExitIncognito: () -> Unit, onBackToHome: () -> Unit, onNewTab: (Boolean) -> Unit) {
     val tabs by viewModel.tabs.collectAsState()
     // 新建标签弹窗：跟浏览器页一致，让用户自己选普通还是无痕
     var showNewTabDialog by remember { mutableStateOf(false) }
@@ -4738,7 +4753,7 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, inc
                 }
             }
             items(displayedTabs, key = { it.id }) { tab ->
-                ElevatedCard(onClick = { viewModel.select(tab.id); onBack() }, modifier = Modifier.fillMaxWidth()) {
+                ElevatedCard(onClick = { onSelectTab(tab.id) }, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Surface(Modifier.size(52.dp), color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
                             Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Language, null) }
