@@ -958,36 +958,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         lastRealUrls.remove(id)
     }
 
-    /**
-     * 把标签清空成空白页，标签本身保留。
-     *
-     * 用于「最后一个标签不能直接删掉」的场景：删掉会让标签列表变空，
-     * 用户再想浏览时还得重新建标签；清空成空白页则回到新标签页的状态。
-     */
-    fun resetToBlank(id: String) {
-        cancelPendingFailure(id)
-        clearPending(id)
-        expectedLoads.remove(id)
-        lastRealUrls.remove(id)
-        pendingDownloads.remove(id)
-        val tab = _tabs.value.firstOrNull { it.id == id } ?: return
-        runCatching { tab.session.loadUri("about:blank") }
-        update(id) {
-            it.copy(
-                url = "about:blank",
-                loading = false,
-                progress = 0,
-                failed = false,
-                failedUrl = "",
-                errorCode = 0,
-                errorCategory = 0,
-                restrictedEngine = null,
-                beforeRestrictedUrl = "",
-                fakeSite = null
-            )
-        }
-    }
-
     fun close(id: String) {
         clearTabState(id)
         val closing = _tabs.value.firstOrNull { it.id == id }
