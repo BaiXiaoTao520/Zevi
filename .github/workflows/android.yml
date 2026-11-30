@@ -291,6 +291,7 @@ jobs:
           # 预发布：标记 prerelease，正式版更新检查的 /releases/latest 会自动跳过它，
           # 只有把更新通道切到 Beta 的客户端才会通过列表接口看到。
           tag_name: v${{ steps.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
           name: v${{ steps.version.outputs.name }}
           prerelease: true
           generate_release_notes: true

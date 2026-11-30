@@ -209,6 +209,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.key
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -8672,6 +8673,7 @@ private fun AboutScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val currentUpdateChannel by rememberUpdatedState(settings.updateChannel)
     var checking by remember { mutableStateOf(false) }
     var update by remember { mutableStateOf<ReleaseInfo?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -8836,11 +8838,14 @@ private fun AboutScreen(
             checking = checking,
             onCheck = {
                 if (!checking) {
+                    val requestedChannel = currentUpdateChannel
                     checking = true
                     scope.launch {
                         val checker = UpdateChecker()
                         // 按当前通道检查：正式版只认 Release，Beta 才把 Pre-release 算进来
-                        val outcome = runCatching { checker.check(includePrerelease = settings.updateChannel == "beta") }.getOrNull()
+                        val outcome = runCatching { checker.check(includePrerelease = requestedChannel == "beta") }.getOrNull()
+                        checking = false
+                        if (currentUpdateChannel != requestedChannel) return@launch
                         when {
                             // 有新版本：直接弹更新弹窗
                             outcome?.release != null -> update = outcome.release
@@ -8850,7 +8855,6 @@ private fun AboutScreen(
                             // 确实是最新
                             else -> Toast.makeText(context, context.getString(R.string.s408), Toast.LENGTH_SHORT).show()
                         }
-                        checking = false
                     }
                 }
             },

@@ -74,6 +74,7 @@ class UpdateChecker(
         val remote = MirrorChyan.latest(BuildConfig.VERSION_NAME)
         val mirrorOk = remote.code == 0
         val mirrorVersion = remote.version?.takeIf { remote.succeeded && isNewer(it) }
+            ?.let(::normalizeVersion)
 
         val github = githubLatest(includePrerelease)
         val githubOk = github != null
@@ -256,11 +257,12 @@ class UpdateChecker(
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
                 val body = response.body?.string() ?: return@use null
-                // Atom 按发布时间倒序：正式版通道要跳过预发布，取第一个正式版
+                // Atom 按发布时间倒序；先按通道过滤，再按版本号取最高。
                 Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
                     .findAll(body)
                     .mapNotNull { parseAtomEntry(it.groupValues[1]) }
-                    .firstOrNull { includePrerelease || !it.prerelease }
+                    .filter { includePrerelease || !it.prerelease }
+                    .maxWithOrNull { a, b -> if (isNewer(a.version, b.version)) 1 else -1 }
             }
         }.getOrNull()
     }
