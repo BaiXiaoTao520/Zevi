@@ -467,10 +467,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val session = GeckoSession(sessionSettings.build())
         val id = UUID.randomUUID().toString()
         val connectionSecurity = ConnectionSecurityState()
+        var httpLoadInProgress = false
+        var httpLoadFailed = false
+        var requestedAboutUrl: String? = null
         // 媒体播放委托：播放时启动前台服务 + 申请音频焦点，停止时释放（修复后台/锁屏音频断续）
         mediaPlayback.attach(session)
         session.setProgressDelegate(object : GeckoSession.ProgressDelegate {
             override fun onPageStart(session: GeckoSession, url: String) {
+                val followsFailedHttpLoad = httpLoadFailed
+                httpLoadFailed = false
+                httpLoadInProgress = url.startsWith("http://", ignoreCase = true) ||
+                    url.startsWith("https://", ignoreCase = true)
+                val isRequestedAbout = url == requestedAboutUrl
+                requestedAboutUrl = null
                 // 只有真正开始加载「别的页面」时，才丢弃下载直链记录；
                 // 若开始加载的正是这条下载直链本身（或刷新它），必须保留，
                 // 否则用户取消一次下载弹窗后，刷新按钮就再也无法重新弹出窗口。
@@ -498,16 +507,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     // 有待加载地址时，初始空白页不能中断重试；若始终未开始加载，由重试耗尽判定失败。
                     // 期望加载某个地址，结果会话被退回 about:blank：这就是加载失败，
                     // 但 Gecko 不会补一次 onLoadError。这里直接判定，避免一直空白。
-                    val expected = expectedLoads.remove(id)
+                    val expectedLoad = expectedLoads.remove(id)
+                    val offline = !isRequestedAbout && !hasNetwork()
+                    // HTTP PageStart consumes the expected URL. Only a failed stop
+                    // makes the last HTTP URL eligible for the next internal start.
+                    val expected = if (isRequestedAbout) null else
+                        expectedLoad ?: lastRealUrls[id]?.takeIf { followsFailedHttpLoad && offline }
+                    if (isRequestedAbout) cancelPendingFailure(id)
                     if (expected != null) {
                         cancelPendingFailure(id)
-                        val offline = !hasNetwork()
                         update(id) { tab ->
                             if (tab.failed) tab else tab.copy(
                                 failed = true,
                                 failedUrl = expected,
                                 errorCode = if (offline) WebRequestError.ERROR_OFFLINE else 0,
-                                errorCategory = 0,
+                                errorCategory = if (offline) WebRequestError.ERROR_CATEGORY_NETWORK else 0,
                                 loading = false,
                                 progress = 0
                             )
@@ -519,11 +533,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     // 加载失败后 Gecko 会导航到 about:blank 之类的内部页；
                     // 此时必须保留 failed 与失败网址，否则错误页会被冲掉、变成空白页。
                     if (tab.restrictedEngine != null) tab
-                    else if (url.startsWith("about:") && tab.failed) tab.copy(loading = true, risk = connectionSecurity.onPageStart(tab.url))
+                    else if (url.startsWith("about:") && tab.failed && !isRequestedAbout) tab.copy(loading = true, risk = connectionSecurity.onPageStart(tab.url))
                     else tab.copy(url = url, risk = connectionSecurity.onPageStart(url), loading = true, failed = false, failedUrl = "", errorCode = 0, errorCategory = 0, progress = 0)
                 }
             }
             override fun onPageStop(session: GeckoSession, success: Boolean) {
+                val stoppedHttpLoad = httpLoadInProgress
+                httpLoadInProgress = false
+                httpLoadFailed = false
                 update(id) { it.copy(loading = false, progress = if (success) 100 else it.progress) }
                 if (success) {
                     cancelPendingFailure(id)
@@ -539,6 +556,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     val isPendingBlank = id in pendingInitialLoads &&
                         (currentUrl.isBlank() || currentUrl.startsWith("about:"))
                     if (!isDownloadAbort && !isBlockedExternal && !isPendingBlank) {
+                        httpLoadFailed = stoppedHttpLoad
                         scheduleFailure(id, tab?.url, 0, 0)
                     }
                 }
@@ -885,6 +903,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     markBlockedExternal(id, uri)
                     if (userInitiated) requestExternalApp(uri)
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                // A requested internal page is a navigation, even without a user gesture.
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_CURRENT) {
+                    requestedAboutUrl = uri.takeIf { it.startsWith("about:") }
                 }
                 // 正常导航时清掉旧的提示态（搜索引擎/假冒），否则旧提示会盖在新页面上
                 if (userInitiated) update(id) {
