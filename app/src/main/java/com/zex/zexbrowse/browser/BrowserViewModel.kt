@@ -498,16 +498,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     // 有待加载地址时，初始空白页不能中断重试；若始终未开始加载，由重试耗尽判定失败。
                     // 期望加载某个地址，结果会话被退回 about:blank：这就是加载失败，
                     // 但 Gecko 不会补一次 onLoadError。这里直接判定，避免一直空白。
-                    val expected = expectedLoads.remove(id)
+                    val offline = !hasNetwork()
+                    // 期望地址在 http PageStart 时已清掉，所以这里还要回退到最后一次真实地址：
+                    // 断网时 Gecko 会先把 http PageStart 报出来、再退回 about:blank，
+                    // 那一次 PageStart 已经把期望地址消费掉了。
+                    val expected = expectedLoads.remove(id) ?: lastRealUrls[id]?.takeIf { offline }
                     if (expected != null) {
                         cancelPendingFailure(id)
-                        val offline = !hasNetwork()
                         update(id) { tab ->
                             if (tab.failed) tab else tab.copy(
                                 failed = true,
                                 failedUrl = expected,
                                 errorCode = if (offline) WebRequestError.ERROR_OFFLINE else 0,
-                                errorCategory = 0,
+                                errorCategory = if (offline) WebRequestError.ERROR_CATEGORY_NETWORK else 0,
                                 loading = false,
                                 progress = 0
                             )
