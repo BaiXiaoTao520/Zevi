@@ -1082,6 +1082,19 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val page = navStack.last()
     val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
     val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
+    // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
+    // 从首页进来的话单纯 goBack 会退回首页、看不到刚选的标签；
+    // 从浏览页进来的话直接出栈即可，不能再压一层 BROWSER，否则返回键会重复。
+    val openBrowser: () -> Unit = {
+        val withoutTabs = navStack.dropLast(1)
+        if (withoutTabs.lastOrNull() == Page.BROWSER) {
+            navForward = false
+            navStack = withoutTabs
+        } else {
+            navForward = true
+            navStack = withoutTabs + Page.BROWSER
+        }
+    }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
     // 只退一层会停在已失效的高级页，看起来像没退干净。
     val exitDebugMode: () -> Unit = {
@@ -1455,6 +1468,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 tabsEntryIncognito = tabsEntryIncognito,
                                 onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
+                                openBrowser = openBrowser,
                                 resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
                                 resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
                                 goBack = goBack,
@@ -1540,6 +1554,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 tabsEntryIncognito = tabsEntryIncognito,
                                 onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
+                                openBrowser = openBrowser,
                                 resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
                                 resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
                                 goBack = goBack,
@@ -1689,6 +1704,7 @@ private fun PageContent(
     tabsEntryIncognito: Boolean,
     onTabsEntryIncognitoChange: (Boolean) -> Unit,
     navigate: (Page) -> Unit,
+    openBrowser: () -> Unit,
     resetToHome: () -> Unit,
     resetToHomeImmediately: () -> Unit,
     goBack: () -> Unit,
@@ -1753,6 +1769,7 @@ private fun PageContent(
             incognitoEntry = tabsEntryIncognito,
             onIncognitoOnlyChange = onTabsIncognitoChange,
             onBack = goBack,
+            onSelectTab = { id -> viewModel.select(id); openBrowser() },
             onExitIncognito = resetToHome,
             onBackToHome = resetToHome,
             // 与浏览器工具栏的「新建标签」弹窗行为保持一致：
@@ -4661,7 +4678,7 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
 }
 
 @Composable
-private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, incognitoEntry: Boolean, onIncognitoOnlyChange: (Boolean) -> Unit, onBack: () -> Unit, onExitIncognito: () -> Unit, onBackToHome: () -> Unit, onNewTab: (Boolean) -> Unit) {
+private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, incognitoEntry: Boolean, onIncognitoOnlyChange: (Boolean) -> Unit, onBack: () -> Unit, onSelectTab: (String) -> Unit, onExitIncognito: () -> Unit, onBackToHome: () -> Unit, onNewTab: (Boolean) -> Unit) {
     val tabs by viewModel.tabs.collectAsState()
     // 新建标签弹窗：跟浏览器页一致，让用户自己选普通还是无痕
     var showNewTabDialog by remember { mutableStateOf(false) }
@@ -4735,7 +4752,7 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, inc
                 }
             }
             items(displayedTabs, key = { it.id }) { tab ->
-                ElevatedCard(onClick = { viewModel.select(tab.id); onBack() }, modifier = Modifier.fillMaxWidth()) {
+                ElevatedCard(onClick = { onSelectTab(tab.id) }, modifier = Modifier.fillMaxWidth()) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Surface(Modifier.size(52.dp), color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.medium) {
                             Box(contentAlignment = Alignment.Center) { Icon(Icons.Default.Language, null) }
