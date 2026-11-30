@@ -5232,6 +5232,20 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                // 已完成：补一行文件大小。放在下载时间上方——
+                // 大小是文件本身的属性，时间和它并列时，先看大小再看时间更自然。
+                if (completed) {
+                    val size = if (item.totalBytes > 0L) item.totalBytes else item.downloadedBytes
+                    if (size > 0L) {
+                        Text(
+                            stringResource(R.string.dl_file_size, formatBytes(context, size)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 // 下载时间：一个月内给相对时间，超过就换成具体日期与时间，
                 // 只写「几个月前」没法核对到底是哪一次。
                 // 放在进度条下方：进度条和百分比是同一组信息，时间属于补充说明，
@@ -8540,6 +8554,10 @@ private fun DownloadDialog(url: String, onDownload: (String) -> Unit, onDismiss:
         if (resolved != null) fileName = resolved
         resolving = false
     }
+    // 文件大小：下载前先探一次，让用户知道要占多少空间。
+    // 拿不到（网盘入口页、服务器不给 Content-Length）就保持 0，不显示这一行。
+    var sizeBytes by remember(url) { mutableStateOf(0L) }
+    LaunchedEffect(url) { sizeBytes = DownloadFileName.resolveSize(url) }
     AppDialog(
         onDismissRequest = onDismiss,
         icon = Icons.Default.Download,
@@ -8562,6 +8580,14 @@ private fun DownloadDialog(url: String, onDownload: (String) -> Unit, onDismiss:
                     supportingText = { if (!DownloadTarget.isValidName(fileName)) Text(stringResource(R.string.dl_err_invalid_name)) },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (sizeBytes > 0L) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        stringResource(R.string.dl_file_size, formatBytes(context, sizeBytes)),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { copyDownloadLink(context, url); Toast.makeText(context, context.getString(R.string.toast_link_copied), Toast.LENGTH_SHORT).show() }) { Text(stringResource(R.string.s397)) }
             }

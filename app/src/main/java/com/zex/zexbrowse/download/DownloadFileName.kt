@@ -196,6 +196,39 @@ object DownloadFileName {
     }
 
     /**
+     * 探测文件大小，拿不到时返回 0。
+     *
+     * 与 [resolve] 同样的思路：带 Range: bytes=0-0 的 GET，服务器只回一个字节，
+     * 从 Content-Range 的尾部取总大小；服务器忽略 Range（返回 200）时用 Content-Length。
+     * 网盘/下载入口页返回的是 HTML，那个「大小」是网页本身，没有意义，直接按未知处理。
+     */
+    suspend fun resolveSize(url: String): Long = withContext(Dispatchers.IO) {
+        runCatching {
+            val client = OkHttpClient.Builder()
+                .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                .followRedirects(true)
+                .followSslRedirects(true)
+                .build()
+            val request = Request.Builder()
+                .url(url)
+                .get()
+                .header("User-Agent", DOWNLOAD_USER_AGENT)
+                .header("Range", "bytes=0-0")
+                .build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use 0L
+                val contentType = response.header("Content-Type").orEmpty().lowercase()
+                val hasDisposition = !response.header("Content-Disposition").isNullOrBlank()
+                if (!hasDisposition && contentType.startsWith("text/html")) return@use 0L
+                val total = response.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+                    ?: if (response.code == 200) response.header("Content-Length")?.toLongOrNull() else null
+                total?.takeIf { it > 0L } ?: 0L
+            }
+        }.getOrDefault(0L)
+    }
+
+    /**
      * 用已建立的响应头解析文件名（供下载 Worker 复用，避免重复请求）。
      */
     fun fromContentDisposition(value: String?): String? {

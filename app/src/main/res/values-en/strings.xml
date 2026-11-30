@@ -561,6 +561,7 @@
     <string name="dl_status_downloading">Downloading</string>
     <string name="dl_status_paused">Paused</string>
     <string name="dl_status_completed">Completed</string>
+    <string name="dl_file_size">Size: %1$s</string>
     <string name="dl_status_hash_mismatch">Hash mismatch (file may be corrupt or tampered with)</string>
     <string name="dl_status_cancelled">Cancelled</string>
     <string name="dl_status_failed">Download failed</string>
