@@ -5199,13 +5199,18 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                     overflow = TextOverflow.Ellipsis
                 )
                 // 状态行：完成且无错误时不显示任何状态文字（不写「下载成功」）；
-                // 失败只给一句带出路的提示，不在这里倾倒日志；
+                // 失败直接给出原因（如「服务器返回 HTTP 404」），不再让用户去「更多 → 查看日志」里找；
+                // 原因本身为空时才退回「可在更多中查看日志」的提示，日志面板仍保留完整诊断信息；
                 // 用户自己取消的只说「下载已取消」，用普通文字色，不营造错误观感；
                 // 跑满且哈希校验通过后明确告知「下载已完成」，不再什么都不显示
                 val subtitle = when {
                     completed -> stringResource(R.string.dl_done_hint)
                     cancelled -> stringResource(R.string.dl_err_cancelled)
-                    failed -> stringResource(R.string.dl_failed_hint)
+                    failed -> when {
+                        item.errorMessage.isNotBlank() -> item.errorMessage
+                        item.status == "hash_mismatch" -> stringResource(R.string.dl_status_hash_mismatch)
+                        else -> stringResource(R.string.dl_failed_hint)
+                    }
                     running || paused -> downloadStatus(context, item)
                     else -> null
                 }
