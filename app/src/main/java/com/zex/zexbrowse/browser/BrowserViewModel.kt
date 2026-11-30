@@ -373,17 +373,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /**
-     * 当前是否有可用网络。
+     * 当前是否真的能上网。
      *
-     * 只用来决定错误页显示「无法访问互联网」还是通用文案——判断失败时按「有网」处理，
-     * 宁可给通用提示，也不要把超时误报成断网。
+     * 只看 NET_CAPABILITY_INTERNET 不够：连着 WiFi 但出口不通、飞行模式下残留的
+     * 网络对象都会让它返回 true，于是「加载失败」被当成「页面已加载完成」丢掉。
+     * 必须要求系统验证过（VALIDATED）才算有网。
      */
-    private fun hasNetwork(): Boolean = runCatching {
+    private fun hasInternet(): Boolean = runCatching {
         val cm = getApplication<Application>()
             .getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        caps != null && caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }.getOrDefault(true)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return@runCatching false
+        caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+    }.getOrDefault(false)
 
     private fun clearPending(id: String) {
         cancelPendingLoadCallback(id)
@@ -404,18 +406,21 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         errorCode == WebRequestError.ERROR_CONNECTION_REFUSED ||
         errorCode == WebRequestError.ERROR_NET_RESET ||
         errorCode == WebRequestError.ERROR_NET_INTERRUPT ||
-        errorCode == WebRequestError.ERROR_UNKNOWN_HOST
+        errorCode == WebRequestError.ERROR_UNKNOWN_HOST ||
+        // 实测：飞行模式下 DNS 解析失败上报 37，与上面的常量值不一定一致，按数值兜底
+        errorCode == 37
 
     private fun scheduleFailure(id: String, uri: String?, errorCode: Int, errorCategory: Int) {
         cancelPendingFailure(id)
         val task = Runnable {
             pendingFailures.remove(id)
             val tab = _tabs.value.firstOrNull { it.id == id }
-            // 网络类失败一律弹错误页：断网、超时时 Gecko 同样会把进度跑到 100、
-            // PageStop 也报成功，和正常加载完完全一样，用「进度跑满」判断会把真正的失败吞掉。
-            // 其余错误（页面内推广跳转导致的 abort）才按进度判断，避免误报。
-            if (!isNetworkFailure(errorCode) && tab != null && !tab.loading && tab.progress >= 100 &&
-                tab.url.startsWith("http") && !tab.failed
+            // 断网、超时时 Gecko 同样会把进度跑到 100、PageStop 也报成功，和正常加载完完全全一样，
+            // 「进度跑满」根本不能证明页面加载成功，只会把真正的失败吞成一张空白页。
+            // 所以只有「确实能上网」且「不是网络类错误」时才允许按进度跳过，
+            // 留给页面内推广跳转那种 abort 用，避免误报。
+            if (hasInternet() && !isNetworkFailure(errorCode) && tab != null && !tab.loading &&
+                tab.progress >= 100 && tab.url.startsWith("http") && !tab.failed
             ) {
                 android.util.Log.d("ZexIntent", "skipFailure id=$id url=${tab.url} 页面已加载完成")
                 return@Runnable
@@ -508,9 +513,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     // 期望加载某个地址，结果会话被退回 about:blank：这就是加载失败，
                     // 但 Gecko 不会补一次 onLoadError。这里直接判定，避免一直空白。
                     val expectedLoad = expectedLoads.remove(id)
-                    val offline = !isRequestedAbout && !hasNetwork()
-                    // HTTP PageStart consumes the expected URL. Only a failed stop
-                    // makes the last HTTP URL eligible for the next internal start.
+                    val offline = !isRequestedAbout && !hasInternet()
+                    // http 的 PageStart 会把期望地址消费掉，只有「上一次 http 加载确实失败」
+                    // 时，才允许退回 about:blank 时拿最后真实地址兜底。
                     val expected = if (isRequestedAbout) null else
                         expectedLoad ?: lastRealUrls[id]?.takeIf { followsFailedHttpLoad && offline }
                     if (isRequestedAbout) cancelPendingFailure(id)
