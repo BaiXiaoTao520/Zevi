@@ -98,6 +98,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -1232,10 +1233,13 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
             }
         }
     }
-    LaunchedEffect(settings.autoCheckUpdates) {
+    LaunchedEffect(settings.autoCheckUpdates, settings.updateChannel) {
         if (settings.autoCheckUpdates) {
             val checker = UpdateChecker()
-            startupUpdate = runCatching { checker.latest() }.getOrNull()?.takeIf { checker.isNewer(it.version) }
+            // 切到 Beta 通道后要重新查一次，否则要等下次启动才会收到预发布版
+            val prerelease = settings.updateChannel == "beta"
+            startupUpdate = runCatching { checker.latest(includePrerelease = prerelease) }
+                .getOrNull()?.takeIf { checker.isNewer(it.version) }
         }
     }
     DisposableEffect(
@@ -1964,6 +1968,7 @@ private fun PageContent(
         Page.ABOUT -> AboutScreen(
             settings = settings,
             setAutoCheckUpdates = { scope.launch { settingsStore.autoCheckUpdates(it) } },
+            setUpdateChannel = { scope.launch { settingsStore.updateChannel(it) } },
             onSponsor = onSponsor,
             onBack = goBack
         )
@@ -8661,6 +8666,7 @@ private fun WavyProgressBar(
 private fun AboutScreen(
     settings: BrowserSettings,
     setAutoCheckUpdates: (Boolean) -> Unit,
+    setUpdateChannel: (String) -> Unit,
     onSponsor: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -8825,13 +8831,16 @@ private fun AboutScreen(
         UpdateSettingsSheet(
             autoCheck = settings.autoCheckUpdates,
             onAutoCheckChange = setAutoCheckUpdates,
+            channel = settings.updateChannel,
+            onChannelChange = setUpdateChannel,
             checking = checking,
             onCheck = {
                 if (!checking) {
                     checking = true
                     scope.launch {
                         val checker = UpdateChecker()
-                        val outcome = runCatching { checker.check() }.getOrNull()
+                        // 按当前通道检查：正式版只认 Release，Beta 才把 Pre-release 算进来
+                        val outcome = runCatching { checker.check(includePrerelease = settings.updateChannel == "beta") }.getOrNull()
                         when {
                             // 有新版本：直接弹更新弹窗
                             outcome?.release != null -> update = outcome.release
@@ -9333,6 +9342,8 @@ private fun SponsorRow(sponsor: com.zex.zexbrowse.data.Sponsor) {
 private fun UpdateSettingsSheet(
     autoCheck: Boolean,
     onAutoCheckChange: (Boolean) -> Unit,
+    channel: String,
+    onChannelChange: (String) -> Unit,
     checking: Boolean,
     onCheck: () -> Unit,
     onDismiss: () -> Unit
@@ -9390,6 +9401,52 @@ private fun UpdateSettingsSheet(
                         )
                     }
                     Switch(checked = autoCheck, onCheckedChange = null)
+                }
+            }
+            // 更新通道：正式版只收 Release，Beta 版把 Pre-release 也算进来。
+            // 放在自动检查下面，因为它是「检查什么」的细化，不是另一个独立开关。
+            val betaChannel = channel == "beta"
+            val (channelBg, channelFg) = cardIconColors(LocalVibrantTheme.current, 1)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            modifier = Modifier.size(36.dp),
+                            color = channelBg,
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Default.NewReleases, null, tint = channelFg, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.update_channel_title), style = MaterialTheme.typography.titleSmall)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                stringResource(if (betaChannel) R.string.update_channel_beta_desc else R.string.update_channel_stable_desc),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(
+                            onClick = { onChannelChange("stable") },
+                            label = { Text(stringResource(R.string.update_channel_stable)) },
+                            leadingIcon = { if (!betaChannel) Icon(Icons.Default.Check, null) }
+                        )
+                        AssistChip(
+                            onClick = { onChannelChange("beta") },
+                            label = { Text(stringResource(R.string.update_channel_beta)) },
+                            leadingIcon = { if (betaChannel) Icon(Icons.Default.Check, null) }
+                        )
+                    }
                 }
             }
             // 手动检查按钮：检查中禁用并改文案，避免重复请求
@@ -9500,6 +9557,12 @@ private fun UpdateDialog(release: ReleaseInfo, onDismiss: () -> Unit) {
     // 用户点了「下载」后切换到独立下载窗口；为空表示仍在简介窗口
     var stage by remember { mutableStateOf<ReleaseInfo?>(null) }
 
+    // 预发布走独立面板：没有稳定的应用内下载直链，还要额外提示风险
+    if (release.prerelease) {
+        UpdateBetaIntroDialog(release = release, onDismiss = onDismiss)
+        return
+    }
+
     val current = stage
     if (current == null) {
         UpdateIntroDialog(
@@ -9600,6 +9663,96 @@ private fun ChannelCard(
                 )
             }
             Icon(Icons.Default.ArrowForward, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+/**
+ * 预发布版本的更新面板。
+ *
+ * 与正式版分开的原因：Pre-release 没有稳定的应用内下载直链
+ * （`releases/latest` 永远指向正式版），而且必须先提醒用户风险，
+ * 所以只给一个浏览器下载入口，也不提供「稍后更新」以外的额外动作。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun UpdateBetaIntroDialog(release: ReleaseInfo, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val animateDismiss: () -> Unit = {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+    // 预发布常常没上传 assets 直链，退到该版本的 tag 页面，至少让用户能自己点开
+    val target = release.downloadUrl.ifBlank { "https://github.com/BaiXiaoTao520/Zevi/releases/tag/v${release.version}" }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.NewReleases,
+                    null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(24.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    stringResource(R.string.s426, release.version),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            // 风险提示放在更新日志之前：先让用户知道这是测试版，再决定要不要看日志
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.tertiaryContainer
+            ) {
+                Text(
+                    stringResource(R.string.update_beta_warning),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.fillMaxWidth().padding(14.dp)
+                )
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    release.notes.ifBlank { stringResource(R.string.s427) },
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp)
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Button(
+                onClick = {
+                    openInBrowser(context, target)
+                    animateDismiss()
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.OpenInNew, null)
+                Spacer(Modifier.width(6.dp))
+                Text(stringResource(R.string.update_beta_download))
+            }
         }
     }
 }

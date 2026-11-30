@@ -49,7 +49,7 @@ android {
         minSdk = 30
         targetSdk = 37
         versionCode = 112
-        versionName = "14.0.1"
+        versionName = "14.0.2-beta"
         ndk { abiFilters += "arm64-v8a" }
 
         // GeckoView 内核主版本号（如 "160.0"），供 UA 生成与兜底使用

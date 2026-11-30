@@ -85,6 +85,13 @@
     <string name="s070">浏览器打开</string>
     <string name="s071">取消</string>
     <string name="update_later">稍后更新</string>
+    <string name="update_channel_title">更新通道</string>
+    <string name="update_channel_stable">正式版</string>
+    <string name="update_channel_beta">Beta 版</string>
+    <string name="update_channel_stable_desc">只接收正式发布版本</string>
+    <string name="update_channel_beta_desc">包含预发布版本（Pre-release），可能不稳定</string>
+    <string name="update_beta_warning">你即将更新到 Beta 版，可能存在不稳定情况，请慎重考虑。</string>
+    <string name="update_beta_download">浏览器下载</string>
     <string name="s072">下载 %1$s</string>
     <string name="s073">下载完成，可直接安装；文件也已保存到「下载设置」指定的目录。</string>
     <string name="s074">下载失败</string>

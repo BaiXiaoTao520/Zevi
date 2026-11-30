@@ -22,7 +22,10 @@ data class ReleaseInfo(
     val downloadUrl: String,
     /** 枫源镜像已同步该版本时的验证页路径；为空表示当前版本在该站不可用 */
     val fyhubPath: String = ""
-)
+) {
+    /** 版本号带 - 后缀即为预发布（14.0.2-beta），决定用哪一套更新面板 */
+    val prerelease: Boolean get() = version.contains('-')
+}
 
 data class Contributor(val name: String, val avatarUrl: String, val contributions: Int)
 
@@ -55,12 +58,12 @@ class UpdateChecker(
      * 实现上与 [latest] 共用同一套聚合逻辑，但额外记录
      * 「是否有任意来源真的返回了结果」——这是区分断网与无更新的唯一依据。
      */
-    suspend fun check(): CheckOutcome {
+    suspend fun check(includePrerelease: Boolean = false): CheckOutcome {
         val remote = MirrorChyan.latest(BuildConfig.VERSION_NAME)
         val mirrorOk = remote.code == 0
         val mirrorVersion = remote.version?.takeIf { remote.succeeded && isNewer(it) }
 
-        val github = githubLatest()
+        val github = githubLatest(includePrerelease)
         val githubOk = github != null
 
         // 枫源镜像：只查资产列表，不需要验证；取其中比本机新的最高版本
@@ -71,7 +74,10 @@ class UpdateChecker(
 
         val anySourceOk = mirrorOk || githubOk || fyhubAssets != null
 
-        return CheckOutcome(release = aggregate(remote, mirrorVersion, github, fyhub), anySourceOk = anySourceOk)
+        return CheckOutcome(
+            release = aggregate(remote, mirrorVersion, github, fyhub, includePrerelease),
+            anySourceOk = anySourceOk
+        )
     }
 
     /**
@@ -84,7 +90,7 @@ class UpdateChecker(
      *
      * 三者并存而非短路：任一渠道出问题时其余仍可用。
      */
-    suspend fun latest(): ReleaseInfo? = check().release
+    suspend fun latest(includePrerelease: Boolean = false): ReleaseInfo? = check(includePrerelease).release
 
     /**
      * 把各来源的结果合并成一个结论（取最高版本 + 优先用 GitHub 的说明与直链）。
@@ -95,7 +101,8 @@ class UpdateChecker(
         remote: MirrorChyan.Result,
         mirrorVersion: String?,
         github: ReleaseInfo?,
-        fyhub: FyHubAsset?
+        fyhub: FyHubAsset?,
+        includePrerelease: Boolean
     ): ReleaseInfo? {
         // 多方取最高版本，避免任何单一来源滞后掩盖真实的新版本。
         // 不能用拼接数字的方式比大小（段数不同的版本会得出错误结果），
@@ -104,7 +111,9 @@ class UpdateChecker(
             mirrorVersion?.let { ReleaseInfo(it, remote.releaseNote, "") },
             github,
             fyhub?.let { ReleaseInfo(it.version, "", "") }
-        ).filter { isNewer(it.version) }
+        // 正式版通道要把预发布排除掉：GitHub 的列表/Atom 源会把 Pre-release 一起带出来，
+        // 不过滤的话选了「正式版」也会收到 beta。
+        ).filter { isNewer(it.version) && (includePrerelease || !it.prerelease) }
 
         if (candidates.isEmpty()) return null
 
@@ -135,9 +144,9 @@ class UpdateChecker(
      * 两条通道信息互补：API 带 assets 下载直链，Atom 带更新说明且不受同一频控。
      * 任一成功即可返回；两者都失败时返回 null。
      */
-    private suspend fun githubLatest(): ReleaseInfo? = coroutineScope {
-        val viaApi = async { githubLatestViaApi() }
-        val viaAtom = async { githubLatestViaAtom() }
+    private suspend fun githubLatest(includePrerelease: Boolean): ReleaseInfo? = coroutineScope {
+        val viaApi = async { githubLatestViaApi(includePrerelease) }
+        val viaAtom = async { githubLatestViaAtom(includePrerelease) }
         val api = viaApi.await()
         val atom = viaAtom.await()
 
@@ -161,11 +170,21 @@ class UpdateChecker(
         }
     }
 
-    /** 通道一：GitHub Releases REST API（未认证有每小时频控） */
-    private suspend fun githubLatestViaApi(): ReleaseInfo? = withContext(Dispatchers.IO) {
+    /**
+     * 通道一：GitHub Releases REST API（未认证有每小时频控）。
+     *
+     * 正式版通道用 /releases/latest——GitHub 自己会跳过预发布；
+     * Beta 通道必须改用列表接口，因为 latest 永远不会返回 Pre-release。
+     */
+    private suspend fun githubLatestViaApi(includePrerelease: Boolean): ReleaseInfo? = withContext(Dispatchers.IO) {
         runCatching {
+            val url = if (includePrerelease) {
+                "https://api.github.com/repos/BaiXiaoTao520/Zevi/releases?per_page=20"
+            } else {
+                "https://api.github.com/repos/BaiXiaoTao520/Zevi/releases/latest"
+            }
             val request = Request.Builder()
-                .url("https://api.github.com/repos/BaiXiaoTao520/Zevi/releases/latest")
+                .url(url)
                 .header("Accept", "application/vnd.github+json")
                 .build()
 
@@ -173,22 +192,40 @@ class UpdateChecker(
                 // 404 表示仓库无 release；403/429 表示触发频控，交给另一条通道
                 if (!response.isSuccessful) return@use null
                 val responseBody = response.body ?: return@use null
-                val json = JSONObject(responseBody.string())
-                val assets = json.optJSONArray("assets")
-                val apkAsset = assets?.let { array ->
-                    (0 until array.length())
-                        .map { array.getJSONObject(it) }
-                        .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
-                }
-                ReleaseInfo(
-                    version = json.optString("tag_name").removePrefix("v"),
-                    notes = json.optString("body"),
-                    downloadUrl = apkAsset?.optString("browser_download_url").orEmpty()
-                        // 部分 release 未上传 assets：回退到 releases/latest 的固定下载路径
-                        .ifBlank { "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk" }
-                )
+                val text = responseBody.string()
+                if (!includePrerelease) return@use parseGithubRelease(JSONObject(text))
+                // 列表接口按创建时间倒序，仍按版本号取最高，避免同批发布里挑到较小的那个
+                val array = org.json.JSONArray(text)
+                (0 until array.length())
+                    .map { array.getJSONObject(it) }
+                    .filter { !it.optBoolean("draft", false) }
+                    .map { parseGithubRelease(it) }
+                    .filter { it.version.isNotBlank() }
+                    .maxWithOrNull { a, b -> if (isNewer(a.version, b.version)) 1 else -1 }
             }
         }.getOrNull()
+    }
+
+    /** 把一条 GitHub release JSON 转成 [ReleaseInfo] */
+    private fun parseGithubRelease(json: JSONObject): ReleaseInfo {
+        val tag = json.optString("tag_name").removePrefix("v")
+        val assets = json.optJSONArray("assets")
+        val apkAsset = assets?.let { array ->
+            (0 until array.length())
+                .map { array.getJSONObject(it) }
+                .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
+        }
+        val direct = apkAsset?.optString("browser_download_url").orEmpty()
+        val prerelease = json.optBoolean("prerelease", false) || tag.contains('-')
+        return ReleaseInfo(
+            version = tag,
+            notes = json.optString("body"),
+            // 部分 release 未上传 assets：正式版回退到 releases/latest 的固定路径；
+            // 预发布没有稳定的 latest 路径，留空让面板改用 releases/tag 页面
+            downloadUrl = direct.ifBlank {
+                if (prerelease) "" else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+            }
+        )
     }
 
     /**
@@ -197,7 +234,7 @@ class UpdateChecker(
      * 不经过 api.github.com，因此不受未认证 API 的频控；但不提供 assets 下载直链，
      * 版本与说明可用。下载地址回退到 releases/latest 的固定路径。
      */
-    private suspend fun githubLatestViaAtom(): ReleaseInfo? = withContext(Dispatchers.IO) {
+    private suspend fun githubLatestViaAtom(includePrerelease: Boolean): ReleaseInfo? = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
                 .url("https://github.com/BaiXiaoTao520/Zevi/releases.atom")
@@ -207,23 +244,31 @@ class UpdateChecker(
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@use null
                 val body = response.body?.string() ?: return@use null
-                // Atom 按发布时间倒序，第一个 entry 即最新版本
-                val entry = Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
-                    .find(body)?.groupValues?.getOrNull(1) ?: return@use null
-                val title = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
-                    .find(entry)?.groupValues?.getOrNull(1)?.trim() ?: return@use null
-                val version = title.removePrefix("v").trim()
-                if (version.isBlank()) return@use null
-                // 说明是 HTML 转义后的正文；这里只取纯文本给弹窗展示
-                val content = Regex("<content[^>]*>(.*?)</content>", RegexOption.DOT_MATCHES_ALL)
-                    .find(entry)?.groupValues?.getOrNull(1).orEmpty()
-                ReleaseInfo(
-                    version = version,
-                    notes = atomTextToPlain(content),
-                    downloadUrl = "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
-                )
+                // Atom 按发布时间倒序：正式版通道要跳过预发布，取第一个正式版
+                Regex("<entry>(.*?)</entry>", RegexOption.DOT_MATCHES_ALL)
+                    .findAll(body)
+                    .mapNotNull { parseAtomEntry(it.groupValues[1]) }
+                    .firstOrNull { includePrerelease || !it.prerelease }
             }
         }.getOrNull()
+    }
+
+    /** 解析 Atom 的单个 entry；缺少标题时返回 null */
+    private fun parseAtomEntry(entry: String): ReleaseInfo? {
+        val title = Regex("<title>(.*?)</title>", RegexOption.DOT_MATCHES_ALL)
+            .find(entry)?.groupValues?.getOrNull(1)?.trim() ?: return null
+        val version = title.removePrefix("v").trim()
+        if (version.isBlank()) return null
+        // 说明是 HTML 转义后的正文；这里只取纯文本给弹窗展示
+        val content = Regex("<content[^>]*>(.*?)</content>", RegexOption.DOT_MATCHES_ALL)
+            .find(entry)?.groupValues?.getOrNull(1).orEmpty()
+        val prerelease = version.contains('-')
+        return ReleaseInfo(
+            version = version,
+            notes = atomTextToPlain(content),
+            // 预发布没有 releases/latest 这条稳定路径，留空由面板回退到 tag 页面
+            downloadUrl = if (prerelease) "" else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+        )
     }
 
     /**
