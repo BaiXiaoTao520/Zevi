@@ -1274,8 +1274,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 是否正在由侧滑手势完成返回：为 true 时不播放 AnimatedContent 自带的横向切换动画，
     // 否则会与整页位移叠加，出现「旧页面停留片刻再滑走」的双重动画。
     var predictivePop by remember { mutableStateOf(false) }
-    // Recreate the page transition when exiting the last private tab, so the
-    // outgoing browser cannot attach the normal session during its exit animation.
+    // Recreate the page transition when closing a tab from an error page, so the
+    // outgoing browser cannot attach the next selected session during its exit animation.
     var browserExitReset by remember { mutableStateOf(0) }
     // 手势进行中：true 时下层渲染目标页，使页面滑走时露出的是真实的目标页而非空白
     var backActive by remember { mutableStateOf(false) }
@@ -1769,7 +1769,7 @@ private fun PageContent(
             incognitoEntry = tabsEntryIncognito,
             onIncognitoOnlyChange = onTabsIncognitoChange,
             onBack = goBack,
-            onSelectTab = { id -> viewModel.select(id); openBrowser() },
+            onSelectTab = { id -> browserViewModel.select(id); openBrowser() },
             onExitIncognito = resetToHome,
             onBackToHome = resetToHome,
             // 与浏览器工具栏的「新建标签」弹窗行为保持一致：
@@ -4467,9 +4467,9 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                     val restricted = selectedTab.restrictedEngine
                     // 完整报错页的「返回首页」：关闭当前标签并回首页。
                     // 这个标签本身就不可恢复，留着只会让用户下次点标签又回到报错页。
-                    // 无痕标签关闭前先重置页面，避免退出动画显示切换后的标签。
+                    // 关闭标签前先重置页面，避免退出动画显示切换后的标签。
                     val backHomeAndClose: () -> Unit = {
-                        if (selectedTab.incognito) onReturnHomeImmediately()
+                        onReturnHomeImmediately()
                         viewModel.close(selectedTab.id)
                         if (!selectedTab.incognito) onAllTabsClosed()
                     }
