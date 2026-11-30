@@ -9671,8 +9671,8 @@ private fun ChannelCard(
  * 预发布版本的更新面板。
  *
  * 与正式版分开的原因：Pre-release 没有稳定的应用内下载直链
- * （`releases/latest` 永远指向正式版），而且必须先提醒用户风险，
- * 所以只给一个浏览器下载入口，也不提供「稍后更新」以外的额外动作。
+ * （`releases/latest` 永远指向正式版），而且必须先提醒用户风险。
+ * 因此下载通道只保留「浏览器下载」一个，按钮也只保留它与「稍后更新」。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -9752,6 +9752,10 @@ private fun UpdateBetaIntroDialog(release: ReleaseInfo, onDismiss: () -> Unit) {
                 Icon(Icons.Default.OpenInNew, null)
                 Spacer(Modifier.width(6.dp))
                 Text(stringResource(R.string.update_beta_download))
+            }
+            // 与正式版面板一致：更新是不可逆动作，给一个明确的暂缓出口
+            TextButton(onClick = animateDismiss, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(R.string.update_later))
             }
         }
     }
