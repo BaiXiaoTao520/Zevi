@@ -5218,18 +5218,6 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                // 下载时间：一个月内给相对时间，超过就换成具体日期与时间，
-                // 只写「几个月前」没法核对到底是哪一次
-                val createdText = formatDownloadTime(context, item.createdAt, clock.value)
-                if (createdText.isNotBlank()) {
-                    Text(
-                        createdText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 if (running || paused) {
                     Spacer(Modifier.height(4.dp))
                     // 与浏览器顶栏用同一种波浪条：进度变化有平滑插值，
@@ -5242,6 +5230,20 @@ private fun DownloadRecordCard(item: DownloadEntity, clock: State<Long>, selecte
                         "${item.progress}% · ${formatBytes(context, item.downloadedBytes)} / ${formatBytes(context, item.totalBytes)}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                // 下载时间：一个月内给相对时间，超过就换成具体日期与时间，
+                // 只写「几个月前」没法核对到底是哪一次。
+                // 放在进度条下方：进度条和百分比是同一组信息，时间属于补充说明，
+                // 夹在中间会把「文件名 → 状态 → 时间 → 进度」切成两段。
+                val createdText = formatDownloadTime(context, item.createdAt, clock.value)
+                if (createdText.isNotBlank()) {
+                    Text(
+                        createdText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
