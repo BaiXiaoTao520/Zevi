@@ -60,11 +60,15 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
      * 才算真的取消；其余情况一律按「中断」处理，保留进度并标为可继续——
      * 否则网络中断会被误报成「下载已取消」。
      */
-    private suspend fun settleStopped(id: String, downloaded: Long, total: Long, uri: Uri) {
+    private suspend fun settleStopped(id: String, downloaded: Long?, total: Long, uri: Uri) {
         when (database.downloadDao().find(id)?.status) {
             // 用户已取消：界面侧已显示状态并删过文件，这里只兜底清一次半成品
             "cancelled" -> deletePartialFile(uri)
-            else -> savePausedProgress(id, downloaded, total, uri)
+            // Output hasn't been opened yet, so keep the persisted resume state.
+            else -> {
+                if (downloaded == null) database.downloadDao().pause(id)
+                else savePausedProgress(id, downloaded, total, uri)
+            }
         }
     }
 
@@ -119,7 +123,7 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         var call: okhttp3.Call? = null
         var cancellationHandle: kotlinx.coroutines.DisposableHandle? = null
         // 声明在 try 之外：暂停时要把它写回记录，否则续传会从 0 重新开始
-        var downloadedBytes = 0L
+        var downloadedBytes: Long? = null
         var totalBytes = -1L
         try {
             if (uri.scheme == "file") internalTarget(uri)
@@ -149,15 +153,7 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
             if (!partial) startOffset = 0L
             val length = body.contentLength()
             total = if (length > 0) length + startOffset else -1L
-            totalBytes = total
-            // 存下 ETag，下次续传时用 If-Range 校验，避免服务器换了文件还硬拼
-            val etag = response.header("ETag").orEmpty()
-            if (etag.isNotBlank() && etag != record.etag) {
-                database.downloadDao().updateEtag(id, etag)
-            }
-
             var downloaded = startOffset
-            downloadedBytes = startOffset
             var lastProgress = -1
             var lastNotifyAt = 0L
             val digest = MessageDigest.getInstance("SHA-256")
@@ -193,8 +189,15 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
                 applicationContext.contentResolver.openOutputStream(uri, mode)
                     ?: error(applicationContext.getString(R.string.dl_err_cannot_write))
             }
+            downloadedBytes = startOffset
+            totalBytes = total
             input!!.use { streamIn ->
                 output.buffered().use { stream ->
+                    // 存下 ETag，下次续传时用 If-Range 校验，避免服务器换了文件还硬拼
+                    val etag = response.header("ETag").orEmpty()
+                    if (etag.isNotBlank() && etag != record.etag) {
+                        database.downloadDao().updateEtag(id, etag)
+                    }
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
                         if (isStopped) {

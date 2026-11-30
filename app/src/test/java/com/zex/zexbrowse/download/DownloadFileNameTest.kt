@@ -6,10 +6,34 @@
 
 package com.zex.zexbrowse.download
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.net.InetAddress
+import java.net.ServerSocket
 
 class DownloadFileNameTest {
+    @Test
+    fun cancellingSizeProbeClosesConnectionBeforeResponse() = runBlocking {
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 5_000
+            val probe = async(Dispatchers.IO) {
+                DownloadFileName.resolveSize("http://127.0.0.1:${server.localPort}/download")
+            }
+            server.accept().use { socket ->
+                socket.soTimeout = 3_000
+                val request = socket.getInputStream().bufferedReader()
+                while (!request.readLine().isNullOrEmpty()) {
+                    // Wait until the request headers have arrived without sending a response.
+                }
+                probe.cancel()
+                assertEquals(-1, request.read())
+            }
+        }
+    }
+
     @Test
     fun repairsOnlyWhenLatin1CanEncodeTheWholeName() {
         val garbled = "\u00E4\u00B8\u00AD"

@@ -6,15 +6,22 @@
 
 package com.zex.zexbrowse.download
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.net.URLDecoder
+import kotlin.coroutines.resume
 
 /**
  * 解析下载文件的真实名称。
@@ -216,16 +223,32 @@ object DownloadFileName {
                 .header("User-Agent", DOWNLOAD_USER_AGENT)
                 .header("Range", "bytes=0-0")
                 .build()
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@use 0L
-                val contentType = response.header("Content-Type").orEmpty().lowercase()
-                val hasDisposition = !response.header("Content-Disposition").isNullOrBlank()
-                if (!hasDisposition && contentType.startsWith("text/html")) return@use 0L
-                val total = response.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
-                    ?: if (response.code == 200) response.header("Content-Length")?.toLongOrNull() else null
-                total?.takeIf { it > 0L } ?: 0L
+            val call = client.newCall(request)
+            suspendCancellableCoroutine { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) = continuation.resume(0L)
+
+                    override fun onResponse(call: Call, response: Response) {
+                        val size = runCatching { response.use(::sizeFromResponse) }.getOrDefault(0L)
+                        continuation.resume(size)
+                    }
+                })
             }
-        }.getOrDefault(0L)
+        }.getOrElse {
+            if (it is CancellationException) throw it
+            0L
+        }
+    }
+
+    private fun sizeFromResponse(response: Response): Long {
+        if (!response.isSuccessful) return 0L
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        val hasDisposition = !response.header("Content-Disposition").isNullOrBlank()
+        if (!hasDisposition && contentType.startsWith("text/html")) return 0L
+        val total = response.header("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+            ?: if (response.code == 200) response.header("Content-Length")?.toLongOrNull() else null
+        return total?.takeIf { it > 0L } ?: 0L
     }
 
     /**
