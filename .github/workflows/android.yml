@@ -194,11 +194,12 @@ jobs:
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f tag="$RELEASE_TAG"
 
-  # 预发布版本：只出测试包，产物留在 Actions，不打标签、不建 Release。
+  # 预发布版本：构建后发布为 GitHub Pre-release（带 prerelease 标记），
+  # 不打正式标签、不进 releases/latest、不同步镜像站。
   # 与 release job 放在同一条工作流里，是为了让构建结果留在同一次运行——
   # 拆成两条工作流的话，这条显示成功而真正的构建结果在另一个页面上，很容易漏看。
   beta:
-    name: 构建 Beta APK 并上传为 Actions 产物
+    name: 构建 Beta APK 并发布为 Pre-release
     needs: gate
     if: needs.gate.outputs.prerelease == 'true'
     runs-on: ubuntu-latest
