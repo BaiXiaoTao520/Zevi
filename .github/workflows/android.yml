@@ -40,8 +40,13 @@ jobs:
           VERSION_NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
           test -n "$VERSION_NAME" || { echo "无法读取 versionName"; exit 1; }
           echo "当前版本：$VERSION_NAME"
-          case "$VERSION_NAME" in
+          # 预发布判定：带 - 后缀（14.0.2-beta），或点分段里出现 alpha/beta/rc 等标记（14.0.2.beta）。
+          # 只看 - 的话，14.0.2.beta 会被当成正式版，直接走发布流程。
+          LOWER=$(printf '%s' "$VERSION_NAME" | tr 'A-Z' 'a-z')
+          case "$LOWER" in
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *.alpha*|*.beta*|*.rc*|*.dev*|*.snapshot*|*.preview*|*.nightly*)
+              echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
             *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
 

@@ -16,6 +16,18 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+/** 点分段的预发布标记：14.0.2.beta、14.0.2.rc1 这类写法 */
+private val PRERELEASE_MARK = Regex("\\.(alpha|beta|rc|dev|snapshot|preview|nightly)", RegexOption.IGNORE_CASE)
+
+/**
+ * 是否为预发布版本。
+ *
+ * 两种写法都要认：`14.0.2-beta`（连字符）与 `14.0.2.beta`（点分段）。
+ * 只认连字符的话，点分段版本会被当成正式版，更新面板与通道判断都会出错。
+ */
+internal fun isPrereleaseVersion(version: String): Boolean =
+    version.contains('-') || PRERELEASE_MARK.containsMatchIn(version)
+
 data class ReleaseInfo(
     val version: String,
     val notes: String,
@@ -23,8 +35,8 @@ data class ReleaseInfo(
     /** 枫源镜像已同步该版本时的验证页路径；为空表示当前版本在该站不可用 */
     val fyhubPath: String = ""
 ) {
-    /** 版本号带 - 后缀即为预发布（14.0.2-beta），决定用哪一套更新面板 */
-    val prerelease: Boolean get() = version.contains('-')
+    /** 预发布（14.0.2-beta / 14.0.2.beta），决定用哪一套更新面板 */
+    val prerelease: Boolean get() = isPrereleaseVersion(version)
 }
 
 data class Contributor(val name: String, val avatarUrl: String, val contributions: Int)
@@ -216,7 +228,7 @@ class UpdateChecker(
                 .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
         }
         val direct = apkAsset?.optString("browser_download_url").orEmpty()
-        val prerelease = json.optBoolean("prerelease", false) || tag.contains('-')
+        val prerelease = json.optBoolean("prerelease", false) || isPrereleaseVersion(tag)
         return ReleaseInfo(
             version = tag,
             notes = json.optString("body"),
@@ -262,7 +274,7 @@ class UpdateChecker(
         // 说明是 HTML 转义后的正文；这里只取纯文本给弹窗展示
         val content = Regex("<content[^>]*>(.*?)</content>", RegexOption.DOT_MATCHES_ALL)
             .find(entry)?.groupValues?.getOrNull(1).orEmpty()
-        val prerelease = version.contains('-')
+        val prerelease = isPrereleaseVersion(version)
         return ReleaseInfo(
             version = version,
             notes = atomTextToPlain(content),
@@ -349,8 +361,14 @@ class UpdateChecker(
     private fun normalizeVersion(version: String): String =
         version.trim().removePrefix("v").removePrefix("V")
 
-    private fun prereleaseLabel(version: String): String? =
-        version.trim().substringBefore('+').substringAfter('-', "").ifEmpty { null }
+    private fun prereleaseLabel(version: String): String? {
+        val normalized = version.trim().substringBefore('+')
+        // 14.0.2-beta：连字符后面就是标签
+        normalized.substringAfter('-', "").ifEmpty { null }?.let { return it }
+        // 14.0.2.beta：最后一段不是纯数字时视为标签，否则 14.0.2 会被误判成预发布
+        val tail = normalized.substringAfterLast('.', "")
+        return tail.takeIf { it.isNotEmpty() && it.any { char -> !char.isDigit() } }
+    }
 
     /**
      * 把版本号拆成数字段。
