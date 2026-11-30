@@ -166,10 +166,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 每个标签最后一次真正加载过的 http(s) 地址。
     // 加载已确认失败但没有失败网址时，刷新可用它作为后备地址。
     private val lastRealUrls = HashMap<String, String>()
-    // 本次导航的文档是否真的渲染出来了。
-    // 判断加载失败时不能看「进度跑满、不在加载中」：断网时 Gecko 同样会把 PageStop 报成成功，
-    // 进度也是满的，和正常加载完完全一样。唯一可靠的区别是有没有合成过首帧。
-    private val compositedDocs = HashMap<String, Boolean>()
     private val pendingLoadAttempts = HashMap<String, Int>()
     private val pendingLoadCallbacks = HashMap<String, Runnable>()
     // 已把会话挂到 GeckoView 上的标签 id。
@@ -402,20 +398,29 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * Gecko 可能因此报一次 abort，但主页面其实已经渲染完成。
      * 若到时页面已完整加载，就不能再把正常结果页换成错误页。
      */
+    /** 断网、超时、连不上主机这类网络失败，必须无条件弹错误页 */
+    private fun isNetworkFailure(errorCode: Int): Boolean = errorCode == WebRequestError.ERROR_OFFLINE ||
+        errorCode == WebRequestError.ERROR_NET_TIMEOUT ||
+        errorCode == WebRequestError.ERROR_CONNECTION_REFUSED ||
+        errorCode == WebRequestError.ERROR_NET_RESET ||
+        errorCode == WebRequestError.ERROR_NET_INTERRUPT ||
+        errorCode == WebRequestError.ERROR_UNKNOWN_HOST
+
     private fun scheduleFailure(id: String, uri: String?, errorCode: Int, errorCategory: Int) {
         cancelPendingFailure(id)
         val task = Runnable {
             pendingFailures.remove(id)
             val tab = _tabs.value.firstOrNull { it.id == id }
-            // 页面文档真的渲染出来了才丢弃这次失败：这类 abort 来自页面内的推广跳转，
-            // 不代表当前页面不能用。
-            // 不能再用「进度跑满 + 不在加载中」判断——断网时 Gecko 一样这么报，
-            // 于是真正的失败被当成成功丢掉，错误页永远不出现。
-            if (tab != null && compositedDocs[id] == true && !tab.failed) {
-                android.util.Log.d("ZexIntent", "skipFailure id=$id url=${tab.url} 文档已渲染")
+            // 网络类失败一律弹错误页：断网、超时时 Gecko 同样会把进度跑到 100、
+            // PageStop 也报成功，和正常加载完完全一样，用「进度跑满」判断会把真正的失败吞掉。
+            // 其余错误（页面内推广跳转导致的 abort）才按进度判断，避免误报。
+            if (!isNetworkFailure(errorCode) && tab != null && !tab.loading && tab.progress >= 100 &&
+                tab.url.startsWith("http") && !tab.failed
+            ) {
+                android.util.Log.d("ZexIntent", "skipFailure id=$id url=${tab.url} 页面已加载完成")
                 return@Runnable
             }
-            android.util.Log.d("ZexIntent", "showFailure id=$id uri=$uri code=$errorCode composited=${compositedDocs[id]}")
+            android.util.Log.d("ZexIntent", "showFailure id=$id uri=$uri code=$errorCode")
             update(id) { it.copy(failed = true, failedUrl = uri ?: it.url, errorCode = errorCode, errorCategory = errorCategory) }
         }
         pendingFailures[id] = task
@@ -489,7 +494,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     cancelPendingFailure(id)
                     expectedLoads.remove(id)
                     lastRealUrls[id] = url
-                    compositedDocs[id] = false
                 } else if (url.startsWith("about:") && id !in pendingInitialLoads) {
                     // 有待加载地址时，初始空白页不能中断重试；若始终未开始加载，由重试耗尽判定失败。
                     // 期望加载某个地址，结果会话被退回 about:blank：这就是加载失败，
@@ -793,9 +797,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             }
-            override fun onFirstComposite(session: GeckoSession) {
-                compositedDocs[id] = true
-            }
             // 记录失败的具体错误码与分类，供错误页展示原因；返回 null 表示不自定义错误页，交回 Gecko 默认处理。
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
                 android.util.Log.d("ZexIntent", "onLoadError id=$id uri=$uri code=${error.code} category=${error.category}")
@@ -928,7 +929,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         confirmedSearchHosts.remove(id)
         expectedLoads.remove(id)
         lastRealUrls.remove(id)
-        compositedDocs.remove(id)
     }
 
     fun close(id: String) {
