@@ -1776,7 +1776,8 @@ private fun PageContent(
             // 选普通 → 新建空白标签并回到浏览页；选无痕 → 新建无痕标签并进入完整无痕页
             onNewTab = { incognito ->
                 browserViewModel.newTab(incognito = incognito)
-                if (incognito) navigate(Page.INCOGNITO) else navigate(Page.BROWSER)
+                // 普通新标签同样要替换掉标签管理页，否则返回键会先回到标签管理
+                if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
         )
         Page.SETTINGS -> SettingsScreen(
