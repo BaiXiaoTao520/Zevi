@@ -194,6 +194,8 @@ data class BrowserSettings(
     val externalDownloadDisplayPath: String = "",
     val quickSites: String = "",
     val autoCheckUpdates: Boolean = true,
+    /** 更新检测通道：stable（只收正式版）/ beta（含 Pre-release 预发布版） */
+    val updateChannel: String = "stable",
     val storageHintShown: Boolean = false,
     /** 首启「设为默认浏览器」引导是否已展示过；仅用于避免重复打扰，与是否已成为默认无关 */
     val defaultBrowserHintShown: Boolean = false,
@@ -277,6 +279,7 @@ class SettingsStore(private val context: Context) {
     private val externalDownloadDisplayPathKey = stringPreferencesKey("external_download_display_path")
     private val quickSitesKey = stringPreferencesKey("quick_sites")
     private val autoCheckUpdatesKey = booleanPreferencesKey("auto_check_updates")
+    private val updateChannelKey = stringPreferencesKey("update_channel")
     private val storageHintShownKey = booleanPreferencesKey("storage_hint_shown")
     private val defaultBrowserHintShownKey = booleanPreferencesKey("default_browser_hint_shown")
     private val clipboardReadPolicyKey = stringPreferencesKey("clipboard_read_policy")
@@ -318,6 +321,7 @@ class SettingsStore(private val context: Context) {
             externalDownloadDisplayPath = preferences[externalDownloadDisplayPathKey] ?: "",
             quickSites = preferences[quickSitesKey] ?: "",
             autoCheckUpdates = preferences[autoCheckUpdatesKey] ?: true,
+            updateChannel = preferences[updateChannelKey] ?: "stable",
             storageHintShown = preferences[storageHintShownKey] ?: false,
             defaultBrowserHintShown = preferences[defaultBrowserHintShownKey] ?: false,
             clipboardReadPolicy = preferences[clipboardReadPolicyKey] ?: "ask",
@@ -371,6 +375,7 @@ class SettingsStore(private val context: Context) {
         preferences[externalDownloadDisplayPathKey] = displayPath
     }
     suspend fun autoCheckUpdates(value: Boolean) = update { it[autoCheckUpdatesKey] = value }
+    suspend fun updateChannel(value: String) = update { it[updateChannelKey] = value }
     suspend fun storageHintShown(value: Boolean) = update { it[storageHintShownKey] = value }
     suspend fun defaultBrowserHintShown(value: Boolean) = update { it[defaultBrowserHintShownKey] = value }
     suspend fun hardwareAcceleration(value: Boolean) = update { it[hardwareAccelerationKey] = value }

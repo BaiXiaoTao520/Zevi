@@ -3,8 +3,8 @@ name: Android 构建发布
 # 正式版与测试包共用这一条工作流，按 versionName 自动分流：
 #   - 不带 - 后缀（如 14.0.0）→ release job：打 SSH 签名标签、创建 GitHub Release、同步镜像站；
 #     同版本重复发布会替换旧 Release 与标签，不会因标签已存在而失败。
-#   - 带 - 后缀（beta / rc 等）→ beta job：只构建并把 APK 上传为 Actions 产物，
-#     不打标签、不建 Release、不同步镜像站。
+#   - 带 - 后缀（beta / rc 等）→ beta job：构建后发布为 GitHub Pre-release，
+#     不打正式标签、不进 releases/latest、不同步镜像站。
 # 触发方式：推送到 main，或手动 workflow_dispatch（手动同样按版本号分流）。
 on:
   push:
@@ -40,8 +40,13 @@ jobs:
           VERSION_NAME=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
           test -n "$VERSION_NAME" || { echo "无法读取 versionName"; exit 1; }
           echo "当前版本：$VERSION_NAME"
-          case "$VERSION_NAME" in
+          # 预发布判定：带 - 后缀（14.0.2-beta），或点分段里出现 alpha/beta/rc 等标记（14.0.2.beta）。
+          # 只看 - 的话，14.0.2.beta 会被当成正式版，直接走发布流程。
+          LOWER=$(printf '%s' "$VERSION_NAME" | tr 'A-Z' 'a-z')
+          case "$LOWER" in
             *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *.alpha*|*.beta*|*.rc*|*.dev*|*.snapshot*|*.preview*|*.nightly*)
+              echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
             *)   echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
           esac
 
@@ -258,19 +263,38 @@ jobs:
         run: ./gradlew assembleRelease --stacktrace
 
       - name: 重命名产物
-        id: artifact
         run: |
           NAME="Zevi-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}-${{ steps.version.outputs.short }}"
           mkdir -p "$RUNNER_TEMP/out"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/$NAME.apk"
           cd "$RUNNER_TEMP/out"
           sha256sum -- "$NAME.apk" > SHA256SUMS.txt
-          echo "name=$NAME" >> "$GITHUB_OUTPUT"
 
-      - name: 上传 Beta 产物到 Actions
-        uses: actions/upload-artifact@v6
+      - name: 删除同版本旧 Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ steps.version.outputs.name }}
+        run: |
+          # GitHub 不会自动替换同名发布：同一版本重跑时必须先清掉旧的，
+          # 否则标签已存在会让创建失败，或者留下两份指向不同提交的产物。
+          # 版本号变了则是另一个标签，自然会生成一个新的 Pre-release。
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release delete "$RELEASE_TAG" --yes --cleanup-tag
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+            git push origin ":refs/tags/$RELEASE_TAG"
+          fi
+
+      - name: 发布 Pre-release 并上传 APK
+        uses: softprops/action-gh-release@v3
         with:
-          name: ${{ steps.artifact.outputs.name }}
-          path: ${{ runner.temp }}/out/*
-          retention-days: 30
-          if-no-files-found: error
+          # 预发布：标记 prerelease，正式版更新检查的 /releases/latest 会自动跳过它，
+          # 只有把更新通道切到 Beta 的客户端才会通过列表接口看到。
+          tag_name: v${{ steps.version.outputs.name }}
+          target_commitish: ${{ github.sha }}
+          name: v${{ steps.version.outputs.name }}
+          prerelease: true
+          generate_release_notes: true
+          files: |
+            ${{ runner.temp }}/out/*.apk
+            ${{ runner.temp }}/out/SHA256SUMS.txt
