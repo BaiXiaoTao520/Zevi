@@ -4447,14 +4447,16 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
                     // 因此 failed 在拦截时恒为 false。
                     val fakeSite = selectedTab.fakeSite
                     val restricted = selectedTab.restrictedEngine
-                    // 完整报错页的「返回首页」：关闭当前标签并回首页。
-                    // 无痕标签关闭前先重置页面，避免退出动画显示切换后的标签。
-                    // 只跳转不关标签的话，用户回到首页后那个失败的标签还挂在后台，
-                    // 下次点标签又回到同一个报错页。
+                    // 完整报错页的「返回首页」：普通模式只回首页，标签原样保留
+                    // （用户点标签还能回到这个页面重试）。
+                    // 无痕必须退出无痕，否则会停在普通首页而把无痕会话留在后台。
                     val backHomeAndClose: () -> Unit = {
-                        if (selectedTab.incognito) onReturnHomeImmediately()
-                        viewModel.close(selectedTab.id)
-                        if (!selectedTab.incognito) onAllTabsClosed()
+                        if (selectedTab.incognito) {
+                            onReturnHomeImmediately()
+                            viewModel.close(selectedTab.id)
+                        } else {
+                            onAllTabsClosed()
+                        }
                     }
                     if (fakeSite != null) {
                         // 假冒站点：只有返回首页，没有继续访问
