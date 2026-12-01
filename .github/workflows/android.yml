@@ -301,14 +301,44 @@ jobs:
             exit 1
           fi
 
+      - name: 配置 SSH 标签签名环境
+        env:
+          SSH_SIGNING_PRIVATE_KEY: ${{ secrets.SSH_SIGNING_PRIVATE_KEY }}
+          SSH_SIGNING_PUBLIC_KEY: ${{ secrets.SSH_SIGNING_PUBLIC_KEY }}
+          SSH_SIGNING_PRINCIPAL: ${{ vars.SSH_SIGNING_PRINCIPAL || 'minerikka@163.com' }}
+        run: |
+          test -n "$SSH_SIGNING_PRIVATE_KEY" || { echo "缺少 SSH_SIGNING_PRIVATE_KEY Secret"; exit 1; }
+          test -n "$SSH_SIGNING_PUBLIC_KEY" || { echo "缺少 SSH_SIGNING_PUBLIC_KEY Secret"; exit 1; }
+          printf '%s\n' "$SSH_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/signing_key"
+          chmod 600 "$RUNNER_TEMP/signing_key"
+          printf '%s %s\n' "$SSH_SIGNING_PRINCIPAL" "$SSH_SIGNING_PUBLIC_KEY" > "$RUNNER_TEMP/allowed_signers"
+          git config user.name "${{ github.actor }}"
+          git config user.email "$SSH_SIGNING_PRINCIPAL"
+          git config gpg.format ssh
+          git config user.signingkey "$RUNNER_TEMP/signing_key"
+          git config gpg.ssh.allowedSignersFile "$RUNNER_TEMP/allowed_signers"
+
+      - name: 创建并验证 SSH 签名版本标签
+        id: tag
+        run: |
+          # 测试包的标签同样要签名：GitHub 的绿色 Verified 徽章只认签名标签，
+          # 交给 action-gh-release 自动创建的轻量标签是没有签名的，永远不会有这个标记。
+          RELEASE_TAG="v${{ steps.version.outputs.name }}"
+          git tag -d "$RELEASE_TAG" >/dev/null 2>&1 || true
+          git tag -s "$RELEASE_TAG" -m "Zevi ${{ steps.version.outputs.name }}"
+          git verify-tag "$RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
+          echo "name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+
       - name: 发布 Pre-release 并上传 APK
         uses: softprops/action-gh-release@v3
         with:
           # 预发布：标记 prerelease，正式版更新检查的 /releases/latest 会自动跳过它，
           # 只有把更新通道切到 Beta 的客户端才会通过列表接口看到。
-          tag_name: v${{ steps.version.outputs.name }}
+          # 标签已在上一一步签好并推送，这里只做挂载，不再自动建标签。
+          tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
-          name: v${{ steps.version.outputs.name }}
+          name: ${{ steps.tag.outputs.name }}
           prerelease: true
           generate_release_notes: true
           files: |
