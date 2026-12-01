@@ -1,3 +1,5 @@
+import org.gradle.api.attributes.java.TargetJvmEnvironment
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -142,9 +144,24 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Use the APK Set matcher without pulling in bundletool's command line dependencies.
+    implementation("com.android.tools.build:bundletool:1.18.3") { isTransitive = false }
+    // Bundletool passes Guava predicates to Java streams, which requires the JRE variant.
+    implementation("com.google.guava:guava:33.5.0-jre") {
+        attributes {
+            attribute(
+                TargetJvmEnvironment.TARGET_JVM_ENVIRONMENT_ATTRIBUTE,
+                objects.named(TargetJvmEnvironment.STANDARD_JVM)
+            )
+        }
+    }
+    implementation("com.google.protobuf:protobuf-java:3.25.8")
     testImplementation("junit:junit:4.13.2")
     // GeckoView 内核：升级到 160（2026-11），此前为 158（2026-10）。
     // 浏览器内核直接渲染不可信网页，累积的沙箱逃逸、UAF、同源绕过等漏洞必须及时跟上。
-    implementation("org.mozilla.geckoview:geckoview:$geckoViewVersion")
+    implementation("org.mozilla.geckoview:geckoview:$geckoViewVersion") {
+        // Resolve a single Guava variant for both GeckoView and bundletool.
+        exclude(group = "com.google.guava", module = "guava")
+    }
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

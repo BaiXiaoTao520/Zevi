@@ -309,6 +309,7 @@ import com.zex.zexbrowse.R
 import coil.compose.AsyncImage
 import com.zex.zexbrowse.util.StorageCleanupResult
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
@@ -4918,9 +4919,7 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, rootSilentInstall: Bool
                     // 面板已经播完收起动画，这里再提示「正在安装」
                     Toast.makeText(context, context.getString(R.string.install_started, name), Toast.LENGTH_SHORT).show()
                     if (rootSilentInstall) {
-                        val file = downloadFile(context, item)
-                        val result = if (file == null) Result.failure<Unit>(IllegalStateException("missing file"))
-                        else withContext(Dispatchers.IO) { RootInstaller.install(context, file) }
+                        val result = withContext(Dispatchers.IO) { installDownloadWithRoot(context, item) }
                         Toast.makeText(
                             context,
                             context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
@@ -5134,14 +5133,29 @@ private fun isInstallableArchive(fileName: String): Boolean {
         lower.endsWith(".xapk") || lower.endsWith(".apkm")
 }
 
-/** 下载条目对应的本地文件；外部 SAF 目录或文件不存在时返回 null */
-private fun downloadFile(context: android.content.Context, item: DownloadEntity): java.io.File? {
-    val source = Uri.parse(item.targetUri)
-    if (source.scheme != "file") return null
-    return runCatching {
-        DownloadTarget.checkedFile(java.io.File(context.filesDir, "downloads"), java.io.File(source.path.orEmpty()))
-    }.getOrNull()?.takeIf { it.exists() }
-}
+private fun installDownloadWithRoot(context: android.content.Context, item: DownloadEntity): Result<Unit> =
+    runCatching {
+        val source = Uri.parse(item.targetUri)
+        when (source.scheme) {
+            "file" -> {
+                val file = DownloadTarget.checkedFile(File(context.filesDir, "downloads"), File(source.path.orEmpty()))
+                RootInstaller.install(context, file).getOrThrow()
+            }
+            "content" -> {
+                val suffix = if (item.fileName.endsWith(".apk", ignoreCase = true)) ".apk" else ".zip"
+                val file = File.createTempFile("root_install_", suffix, context.cacheDir)
+                try {
+                    checkNotNull(context.contentResolver.openInputStream(source)) { "无法读取安装文件" }.use { input ->
+                        file.outputStream().use { output -> input.copyTo(output) }
+                    }
+                    RootInstaller.install(context, file).getOrThrow()
+                } finally {
+                    file.delete()
+                }
+            }
+            else -> error("无法读取安装文件")
+        }
+    }
 
 /**
  * 安装确认面板。
@@ -5152,6 +5166,7 @@ private fun downloadFile(context: android.content.Context, item: DownloadEntity)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun InstallConfirmSheet(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     ModalBottomSheet(
@@ -5210,7 +5225,17 @@ private fun InstallConfirmSheet(name: String, onConfirm: () -> Unit, onDismiss: 
                 Button(
                     onClick = {
                         scope.launch {
-                            runCatching { sheetState.hide() }
+                            try {
+                                sheetState.hide()
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (failure: Exception) {
+                                android.util.Log.w("InstallConfirmSheet", "Could not hide confirmation sheet", failure)
+                                Toast.makeText(context, context.getString(R.string.install_failed, name), Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
+                            ensureActive()
+                            if (sheetState.isVisible) return@launch
                             onConfirm()
                             onDismiss()
                         }
