@@ -7,8 +7,14 @@
 package com.zex.zexbrowse.util
 
 import android.content.Context
+import android.content.res.Resources
+import android.os.Build
+import com.android.bundle.Devices.DeviceSpec
+import com.android.bundle.Devices.SdkRuntime
 import java.io.File
+import java.util.UUID
 import java.util.zip.ZipFile
+import kotlin.io.path.createTempDirectory
 
 /**
  * root 静默安装。
@@ -33,7 +39,7 @@ object RootInstaller {
      * 安装一个 APK 家族的文件。
      *
      * - `.apk`：`pm install`
-     * - `.apks` / `.xapk` / `.apkm`：先解出里面的 apk，再 `pm install-multiple`
+     * - APK 归档：只解出一个独立 APK，或按 toc.pb 选择一组匹配设备的 APK
      *
      * 任何一步失败都会抛异常，由调用方提示「安装失败」。
      */
@@ -46,55 +52,58 @@ object RootInstaller {
         }
     }
 
-    private fun installSingle(file: File) {
-        val remote = "$STAGING_DIR/zevi_${System.currentTimeMillis()}.apk"
-        copyToStaging(file, remote)
-        try {
-            val output = shell("pm install -r -t \"$remote\"")
-            check(output.contains("Success")) { output.trim().ifBlank { "安装失败" } }
-        } finally {
-            shell("rm -f \"$remote\"")
-        }
-    }
+    private fun installSingle(file: File) = stageAndInstall(listOf(file))
 
     private fun installBundle(context: Context, bundle: File) {
-        val workDir = File(context.cacheDir, "apks_${System.currentTimeMillis()}")
-        workDir.mkdirs()
-        val extracted = mutableListOf<File>()
+        val workDir = createTempDirectory(context.cacheDir.toPath(), "apks_").toFile()
         try {
-            ZipFile(bundle).use { zip ->
-                zip.entries().asSequence()
-                    .filter { !it.isDirectory && it.name.endsWith(".apk", ignoreCase = true) }
-                    .forEach { entry ->
-                        val target = File(workDir, File(entry.name).name)
+            val extracted = ZipFile(bundle).use { zip ->
+                val config = context.resources.configuration
+                val locales = Resources.getSystem().configuration.locales
+                val device = DeviceSpec.newBuilder()
+                    .setSdkVersion(Build.VERSION.SDK_INT)
+                    .setCodename(Build.VERSION.CODENAME)
+                    .addAllSupportedAbis(Build.SUPPORTED_ABIS.toList())
+                    .setScreenDensity(config.densityDpi)
+                    .addAllSupportedLocales((0 until locales.size()).map { locales[it].toLanguageTag() })
+                    .setSdkRuntime(SdkRuntime.getDefaultInstance())
+                    .addAllDeviceFeatures(context.packageManager.systemAvailableFeatures.mapNotNull { it.name })
+                    .build()
+                selectInstallEntries(zip, device).mapIndexed { index, entry ->
+                    File(workDir, "$index.apk").also { target ->
                         zip.getInputStream(entry).use { input ->
                             target.outputStream().use { output -> input.copyTo(output) }
                         }
-                        extracted += target
                     }
+                }
             }
-            check(extracted.isNotEmpty()) { "安装包内没有 APK" }
-            val remotes = extracted.mapIndexed { index, apk ->
-                val remote = "$STAGING_DIR/zevi_${System.currentTimeMillis()}_$index.apk"
-                copyToStaging(apk, remote)
-                remote
-            }
-            val quoted = remotes.joinToString(" ") { "\"$it\"" }
-            try {
-                val output = shell("pm install-multiple -r -t $quoted")
-                check(output.contains("Success")) { output.trim().ifBlank { "安装失败" } }
-            } finally {
-                shell("rm -f $quoted")
-            }
+            stageAndInstall(extracted)
         } finally {
             workDir.deleteRecursively()
         }
     }
 
+    private fun stageAndInstall(apks: List<File>) {
+        val prefix = "$STAGING_DIR/zevi_${UUID.randomUUID()}"
+        val remotes = mutableListOf<String>()
+        try {
+            apks.forEachIndexed { index, apk ->
+                val remote = shellArgument("${prefix}_$index.apk")
+                remotes += remote
+                copyToStaging(apk, remote)
+            }
+            val action = if (apks.size == 1) "install" else "install-multiple"
+            val output = shell("pm $action -r -t ${remotes.joinToString(" ")}")
+            check(output.lineSequence().any { it.trim() == "Success" }) { output.trim().ifBlank { "安装失败" } }
+        } finally {
+            if (remotes.isNotEmpty()) shell("rm -f ${remotes.joinToString(" ")}")
+        }
+    }
+
     /** 复制到暂存目录：su 以 root 身份运行，才能读到应用私有目录里的文件 */
-    private fun copyToStaging(source: File, remote: String) {
-        val output = shell("cp \"${source.absolutePath}\" \"$remote\" && chmod 644 \"$remote\" && echo __OK__")
-        check(output.contains("__OK__")) { output.trim().ifBlank { "复制安装文件失败" } }
+    private fun copyToStaging(source: File, remoteArgument: String) {
+        val output = shell("cp ${shellArgument(source.absolutePath)} $remoteArgument && chmod 644 $remoteArgument && echo __OK__")
+        check(output.lineSequence().any { it.trim() == "__OK__" }) { output.trim().ifBlank { "复制安装文件失败" } }
     }
 
     private fun shell(command: String): String = runCatching {
@@ -104,3 +113,5 @@ object RootInstaller {
         output
     }.getOrDefault("")
 }
+
+internal fun shellArgument(value: String): String = "'" + value.replace("'", "'\\''") + "'"
