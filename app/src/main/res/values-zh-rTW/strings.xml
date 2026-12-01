@@ -86,10 +86,9 @@
     <string name="s071">取消</string>
     <string name="update_later">稍後更新</string>
     <string name="update_channel_title">更新通道</string>
+    <string name="update_channel_desc">決定檢測哪一類版本更新，切換後立即生效</string>
     <string name="update_channel_stable">正式版</string>
     <string name="update_channel_beta">Beta 版</string>
-    <string name="update_channel_stable_desc">只接收正式發佈版本</string>
-    <string name="update_channel_beta_desc">包含預發佈版本（Pre-release），可能不穩定</string>
     <string name="update_beta_warning">你即將更新到 Beta 版，可能存在不穩定情況，請慎重考慮。</string>
     <string name="update_beta_download">瀏覽器下載</string>
     <string name="s072">下載 %1$s</string>
