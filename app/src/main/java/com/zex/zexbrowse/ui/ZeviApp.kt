@@ -5107,26 +5107,18 @@ private fun installDownloadEntry(
 }
 
 /** 安装一个本地 APK 文件：应用内更新下载完成后走这里 */
-private fun installLocalApk(
+private suspend fun installLocalApkWithRoot(
     context: android.content.Context,
     file: java.io.File,
-    displayName: String,
-    rootSilentInstall: Boolean,
-    scope: kotlinx.coroutines.CoroutineScope
+    displayName: String
 ) {
-    if (!rootSilentInstall) {
-        openUpdateApk(context, file)
-        return
-    }
-    scope.launch {
-        Toast.makeText(context, context.getString(R.string.install_started, displayName), Toast.LENGTH_SHORT).show()
-        val result = withContext(Dispatchers.IO) { RootInstaller.install(context, file) }
-        Toast.makeText(
-            context,
-            context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, displayName),
-            Toast.LENGTH_SHORT
-        ).show()
-    }
+    Toast.makeText(context, context.getString(R.string.install_started, displayName), Toast.LENGTH_SHORT).show()
+    val result = withContext(Dispatchers.IO) { RootInstaller.install(context, file) }
+    Toast.makeText(
+        context,
+        context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, displayName),
+        Toast.LENGTH_SHORT
+    ).show()
 }
 
 private fun openUpdateApk(context: android.content.Context, file: java.io.File) {
@@ -10346,6 +10338,7 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, rootSilentInstall: Boolea
     val channel = stringResource(R.string.s429)
 
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var installing by remember { mutableStateOf(false) }
     // attempt 变化会重启 LaunchedEffect，用于「重试」
     var attempt by remember { mutableStateOf(0) }
     var progress by remember { mutableStateOf(0) }
@@ -10402,7 +10395,7 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, rootSilentInstall: Boolea
         skipPartiallyExpanded = true,
         // Read the job at transition time, including immediately after Cancel clears it.
         confirmValueChange = remember {
-            { target -> target != SheetValue.Hidden || downloadJob?.isActive != true }
+            { target -> target != SheetValue.Hidden || (!installing && downloadJob?.isActive != true) }
         }
     )
     val animateDismiss: () -> Unit = {
@@ -10413,8 +10406,12 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, rootSilentInstall: Boolea
     }
 
     ModalBottomSheet(
-        // 下载进行中不允许点外部关闭，避免文件残留；需用「取消」按钮
-        onDismissRequest = { if (downloadJob?.isActive != true) { cancelAndClean(); onBack() } },
+        onDismissRequest = {
+            if (!installing && downloadJob?.isActive != true) {
+                cancelAndClean()
+                onBack()
+            }
+        },
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -10457,7 +10454,8 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, rootSilentInstall: Boolea
             ) {
                 // 三种状态下的「取消」都停下载并删除文件（含已完成的安装包），不留残留
                 OutlinedButton(
-                    onClick = { cancelAndClean(); animateDismiss() },
+                    onClick = { if (!installing) { cancelAndClean(); animateDismiss() } },
+                    enabled = !installing,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(stringResource(R.string.s071))
@@ -10465,11 +10463,22 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, rootSilentInstall: Boolea
                 when {
                     result != null -> Button(
                         onClick = {
-                            // 与下载记录共用同一套判断：开了 Root 静默安装就直接装，
-                            // 否则交给系统安装器
-                            installLocalApk(context, result!!.file, "Zevi-${release.version}", rootSilentInstall, scope)
-                            animateDismiss()
+                            if (!installing) {
+                                val file = result!!.file
+                                if (rootSilentInstall) {
+                                    installing = true
+                                    scope.launch {
+                                        installLocalApkWithRoot(context, file, "Zevi-${release.version}")
+                                        installing = false
+                                        animateDismiss()
+                                    }
+                                } else {
+                                    openUpdateApk(context, file)
+                                    animateDismiss()
+                                }
+                            }
                         },
+                        enabled = !installing,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(18.dp))
