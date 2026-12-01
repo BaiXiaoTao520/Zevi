@@ -807,7 +807,9 @@
     <string name="storage_breakdown">Usage breakdown</string>
     <string name="storage_cache">Cache</string>
     <string name="storage_downloads">Downloads</string>
-    <string name="storage_app_data">App data</string>
+    <string name="storage_other_data">Other data</string>
+    <string name="storage_other_desc">Includes browsing data, site settings, bookmarks and history. Some sites may require signing in again.</string>
+    <string name="storage_clear_action">Clear %1$s</string>
     <string name="storage_clear_cache">Clear cache</string>
     <string name="storage_clear_all">Clear cache and cookies</string>
     <string name="storage_cleared">Cache cleared</string>

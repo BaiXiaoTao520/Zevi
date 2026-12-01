@@ -273,29 +273,78 @@ jobs:
           cd "$RUNNER_TEMP/out"
           sha256sum -- "$NAME.apk" > SHA256SUMS.txt
 
-      - name: 删除同版本旧 Pre-release
+      - name: 清理全部旧 Pre-release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ steps.version.outputs.name }}
         run: |
-          # GitHub 不会自动替换同名发布：同一版本重跑时必须先清掉旧的，
-          # 否则标签已存在会让创建失败，或者留下两份指向不同提交的产物。
-          # 版本号变了则是另一个标签，自然会生成一个新的 Pre-release。
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release delete "$RELEASE_TAG" --yes --cleanup-tag
+          # 每次发测试包前先清空所有旧的 Pre-release：
+          # GitHub 不会自动替换同名发布，历史预发布堆着只会让 Releases 列表越来越乱，
+          # 客户端按版本号取最高时也容易翻到过期的构建。
+          # 任何一条删除失败都直接让构建失败，避免出现「旧的还在、新的也发出去」的中间态。
+          set -eo pipefail
+          list_prerelease_tags() {
+            gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
+              jq -r '.[][] | select(.prerelease) | .tag_name'
+          }
+          TAGS=$(list_prerelease_tags)
+          if [ -n "$TAGS" ]; then
+            while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              echo "删除旧 Pre-release：$tag"
+              gh release delete --yes --cleanup-tag -- "$tag"
+            done <<< "$TAGS"
+          else
+            echo "没有需要清理的 Pre-release"
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
+          # 复核：仍有残留就失败，不带着旧发布继续往下走
+          REMAIN=$(list_prerelease_tags)
+          if [ -n "$REMAIN" ]; then
+            echo "错误：以下 Pre-release 未能删除：$REMAIN"
+            exit 1
+          fi
+
+      - name: 配置 SSH 标签签名环境
+        env:
+          SSH_SIGNING_PRIVATE_KEY: ${{ secrets.SSH_SIGNING_PRIVATE_KEY }}
+          SSH_SIGNING_PUBLIC_KEY: ${{ secrets.SSH_SIGNING_PUBLIC_KEY }}
+          SSH_SIGNING_PRINCIPAL: ${{ vars.SSH_SIGNING_PRINCIPAL || 'minerikka@163.com' }}
+        run: |
+          test -n "$SSH_SIGNING_PRIVATE_KEY" || { echo "缺少 SSH_SIGNING_PRIVATE_KEY Secret"; exit 1; }
+          test -n "$SSH_SIGNING_PUBLIC_KEY" || { echo "缺少 SSH_SIGNING_PUBLIC_KEY Secret"; exit 1; }
+          printf '%s\n' "$SSH_SIGNING_PRIVATE_KEY" > "$RUNNER_TEMP/signing_key"
+          chmod 600 "$RUNNER_TEMP/signing_key"
+          printf '%s %s\n' "$SSH_SIGNING_PRINCIPAL" "$SSH_SIGNING_PUBLIC_KEY" > "$RUNNER_TEMP/allowed_signers"
+          git config user.name "${{ github.actor }}"
+          git config user.email "$SSH_SIGNING_PRINCIPAL"
+          git config gpg.format ssh
+          git config user.signingkey "$RUNNER_TEMP/signing_key"
+          git config gpg.ssh.allowedSignersFile "$RUNNER_TEMP/allowed_signers"
+
+      - name: 创建并验证 SSH 签名版本标签
+        id: tag
+        run: |
+          # 测试包的标签同样要签名：GitHub 的绿色 Verified 徽章只认签名标签，
+          # 交给 action-gh-release 自动创建的轻量标签是没有签名的，永远不会有这个标记。
+          RELEASE_TAG="v${{ steps.version.outputs.name }}"
+          REMOTE_TAG=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")
+          if [ -n "$REMOTE_TAG" ]; then
             git push origin ":refs/tags/$RELEASE_TAG"
           fi
+          git tag -d "$RELEASE_TAG" >/dev/null 2>&1 || true
+          git tag -s "$RELEASE_TAG" -m "Zevi ${{ steps.version.outputs.name }}"
+          git verify-tag "$RELEASE_TAG"
+          git push origin "refs/tags/$RELEASE_TAG"
+          echo "name=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
 
       - name: 发布 Pre-release 并上传 APK
         uses: softprops/action-gh-release@v3
         with:
           # 预发布：标记 prerelease，正式版更新检查的 /releases/latest 会自动跳过它，
           # 只有把更新通道切到 Beta 的客户端才会通过列表接口看到。
-          tag_name: v${{ steps.version.outputs.name }}
+          # 标签已在上一一步签好并推送，这里只做挂载，不再自动建标签。
+          tag_name: ${{ steps.tag.outputs.name }}
           target_commitish: ${{ github.sha }}
-          name: v${{ steps.version.outputs.name }}
+          name: ${{ steps.tag.outputs.name }}
           prerelease: true
           generate_release_notes: true
           files: |
