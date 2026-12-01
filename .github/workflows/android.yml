@@ -192,7 +192,9 @@ jobs:
           RELEASE_TAG: ${{ steps.tag.outputs.name }}
         run: |
           gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release.yml -f tag="$RELEASE_TAG"
-          gh workflow run --repo "$GITHUB_REPOSITORY" mirrorchyan_release_note.yml -f tag="$RELEASE_TAG"
+          # 更新说明不在这里派发：mirrorchyan_release_note.yml 自己挂了 release: edited 触发器，
+          # MirrorChyan 上传动作改写 Release 正文时会自动跑一次。这里再派发一次就是重复运行
+          # （一次立刻跑、一次等上传动作改完正文后再跑）。
 
   # 预发布版本：构建后发布为 GitHub Pre-release（带 prerelease 标记），
   # 不打正式标签、不进 releases/latest、不同步镜像站。

@@ -94,6 +94,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
@@ -9407,8 +9409,9 @@ private fun UpdateSettingsSheet(
                     Switch(checked = autoCheck, onCheckedChange = null)
                 }
             }
-            // 更新通道：正式版只收 Release，Beta 版把 Pre-release 也算进来。
+            // 更新通道：收起时只显示当前选择，点开才列出两个选项。
             // 放在自动检查下面，因为它是「检查什么」的细化，不是另一个独立开关。
+            var channelExpanded by remember { mutableStateOf(false) }
             val betaChannel = channel == "beta"
             val (channelBg, channelFg) = cardIconColors(LocalVibrantTheme.current, 1)
             Card(
@@ -9416,8 +9419,13 @@ private fun UpdateSettingsSheet(
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable { channelExpanded = !channelExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             modifier = Modifier.size(36.dp),
                             color = channelBg,
@@ -9431,25 +9439,59 @@ private fun UpdateSettingsSheet(
                         Column(Modifier.weight(1f)) {
                             Text(stringResource(R.string.update_channel_title), style = MaterialTheme.typography.titleSmall)
                             Spacer(Modifier.height(2.dp))
+                            // 固定描述，不随选择变化：说明的是「这个设置管什么」
                             Text(
-                                stringResource(if (betaChannel) R.string.update_channel_beta_desc else R.string.update_channel_stable_desc),
+                                stringResource(R.string.update_channel_desc),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
+                        // 收起时把当前选择显示在右侧，不用展开也能看到
+                        Text(
+                            stringResource(if (betaChannel) R.string.update_channel_beta else R.string.update_channel_stable),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Icon(
+                            if (channelExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AssistChip(
-                            onClick = { onChannelChange("stable") },
-                            label = { Text(stringResource(R.string.update_channel_stable)) },
-                            leadingIcon = { if (!betaChannel) Icon(Icons.Default.Check, null) }
-                        )
-                        AssistChip(
-                            onClick = { onChannelChange("beta") },
-                            label = { Text(stringResource(R.string.update_channel_beta)) },
-                            leadingIcon = { if (betaChannel) Icon(Icons.Default.Check, null) }
-                        )
+                    AnimatedVisibility(visible = channelExpanded) {
+                        Column(Modifier.fillMaxWidth()) {
+                            listOf(
+                                "stable" to R.string.update_channel_stable,
+                                "beta" to R.string.update_channel_beta
+                            ).forEach { (value, label) ->
+                                Row(
+                                    Modifier.fillMaxWidth()
+                                        .clickable {
+                                            // 选中即生效：写入设置后，自动检查的 LaunchedEffect 会重新跑一次
+                                            onChannelChange(value)
+                                            channelExpanded = false
+                                        }
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        stringResource(label),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    if (channel == value) {
+                                        Icon(
+                                            Icons.Default.Check,
+                                            null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
