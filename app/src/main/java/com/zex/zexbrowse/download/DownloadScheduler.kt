@@ -15,8 +15,10 @@ import androidx.work.Data
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.zex.zexbrowse.R
+import com.zex.zexbrowse.util.clearStorageDirectory
 import com.zex.zexbrowse.data.BrowserDatabase
 import com.zex.zexbrowse.data.DownloadEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
@@ -45,6 +47,19 @@ class DownloadScheduler(private val context: Context) {
         externalTreeUri: String,
         replacing: DownloadEntity? = null
     ): String = withContext(Dispatchers.IO) {
+        InternalDownloadFiles.mutex.withLock {
+            enqueueLocked(url, fileName, expectedHash, useExternalDirectory, externalTreeUri, replacing)
+        }
+    }
+
+    private suspend fun enqueueLocked(
+        url: String,
+        fileName: String,
+        expectedHash: String,
+        useExternalDirectory: Boolean,
+        externalTreeUri: String,
+        replacing: DownloadEntity?
+    ): String {
         // The caller supplies the name approved by the user. Do not resolve it again here.
         val finalName = fileName
         val id = UUID.randomUUID().toString()
@@ -91,7 +106,7 @@ class DownloadScheduler(private val context: Context) {
             }
             throw failure
         }
-        return@withContext id
+        return id
     }
 
     /**
@@ -108,10 +123,14 @@ class DownloadScheduler(private val context: Context) {
      * 无法读取记录时（已被删除）直接返回 false，由界面提示用户重新下载。
      */
     suspend fun resume(id: String): Boolean = withContext(Dispatchers.IO) {
-        val record = database.downloadDao().find(id) ?: return@withContext false
-        if (!record.ownsTarget) return@withContext false
+        InternalDownloadFiles.mutex.withLock { resumeLocked(id) }
+    }
+
+    private suspend fun resumeLocked(id: String): Boolean {
+        val record = database.downloadDao().find(id) ?: return false
+        if (!record.ownsTarget) return false
         val target = Uri.parse(record.targetUri)
-        if (target.scheme == "file" && runCatching { internalTarget(target) }.isFailure) return@withContext false
+        if (target.scheme == "file" && runCatching { internalTarget(target) }.isFailure) return false
         // 续传起点以「目标文件当前实际长度」为准，而不是数据库里的下载字节数：
         // 暂停时最后一小段可能还没写回记录，直接用记录值会漏掉那部分数据。
         // SAF（外部目录）同样能读到已有长度，只是写入方式不同（见 Worker 中的 "wa" 模式）。
@@ -126,7 +145,7 @@ class DownloadScheduler(private val context: Context) {
             .putString(BrowserDownloadWorker.KEY_EXPECTED_HASH, record.expectedSha256)
             .build()
         workManager.enqueue(OneTimeWorkRequestBuilder<BrowserDownloadWorker>().setInputData(input).addTag(id).build())
-        true
+        return true
     }
 
     /**
@@ -171,6 +190,29 @@ class DownloadScheduler(private val context: Context) {
             // 旧记录已在入队时随新记录一起原子替换掉，这里只剩旧文件要清
             if (record.ownsTarget) deleteTarget(Uri.parse(record.targetUri))
             created.isNotBlank()
+        }
+    }
+
+    internal suspend fun clearInactiveFiles() = withContext(Dispatchers.IO) {
+        InternalDownloadFiles.mutex.withLock {
+            val directory = File(context.filesDir, "downloads")
+            val protectedTargets = try {
+                database.downloadDao().pendingTargets().mapNotNull { value ->
+                    val uri = Uri.parse(value)
+                    if (uri.scheme == "file") internalTarget(uri) else null
+                }.toSet() + InternalDownloadFiles.activeTargets()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("StorageCleanup", "Could not identify active downloads", error)
+                // If we cannot determine what is active, leave all files alone.
+                null
+            }
+            // Workers use canonical paths, but filesDir may be reached through an Android path alias.
+            val keepNames = protectedTargets.orEmpty().mapTo(mutableSetOf()) { it.name }
+            clearStorageDirectory(directory, keepNames, delete = protectedTargets != null) { error ->
+                android.util.Log.w("StorageCleanup", "Could not clean or measure downloads", error)
+            }
         }
     }
 

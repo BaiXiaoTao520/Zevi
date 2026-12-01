@@ -364,9 +364,11 @@ class UpdateChecker(
         version.trim().removePrefix("v").removePrefix("V")
 
     private fun prereleaseLabel(version: String): String? {
-        val normalized = version.trim().substringBefore('+')
-        // 14.0.2-beta：连字符后面就是标签
-        normalized.substringAfter('-', "").ifEmpty { null }?.let { return it }
+        val normalized = comparableVersion(version)
+        // Treat beta, beta2 and beta.2 as the same label with different ordinals.
+        normalized.substringAfter('-', "").ifEmpty { null }?.let {
+            return it.replace(PrereleaseOrdinal, "$1")
+        }
         // 14.0.2.beta：最后一段不是纯数字时视为标签，否则 14.0.2 会被误判成预发布
         val tail = normalized.substringAfterLast('.', "")
         return tail.takeIf { it.isNotEmpty() && it.any { char -> !char.isDigit() } }
@@ -380,13 +382,22 @@ class UpdateChecker(
      * 导致 v11.1.7 被当成 0.1.7，永远比本地 11.x 小，新版本检测直接失效。
      */
     private fun versionParts(version: String): List<Int> =
-        normalizeVersion(version)
-            .substringBefore('+')
+        comparableVersion(version)
             .substringBefore('-')
             .split('.')
             .map { part -> part.toIntOrNull() ?: 0 }
 
+    // A dotted prerelease marker starts the suffix; its ordinal is not a core version part.
+    private fun comparableVersion(version: String): String =
+        normalizeVersion(version).substringBefore('+').replaceFirst(DottedPrerelease, "$1-")
+
     companion object {
+        private val DottedPrerelease = Regex(
+            """^([0-9]+(?:\.[0-9]+)*)\.(?=(?:alpha|beta|rc|dev|snapshot|preview|nightly)(?:\.|[0-9]|$))""",
+            RegexOption.IGNORE_CASE
+        )
+        private val PrereleaseOrdinal = Regex("""\.([0-9]+)$""")
+
         // 更新检查与镜像查询都需要等待网络，统一设置较短超时，避免长时间无响应
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)

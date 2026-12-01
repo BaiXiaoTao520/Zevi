@@ -22,6 +22,15 @@ class UpdateCheckerTest {
         assertFalse(checker.isNewer("12.5.0", "12.5"))
     }
 
+    @Test fun ordersDottedBetaOrdinalsWithoutChangingCoreVersionPrecedence() {
+        assertNewer("14.0.1", "v14.0.1.beta.3")
+        assertNewer("14.0.1.beta.3", "14.0.1.beta.2")
+        assertNewer("14.0.1-beta.10", "14.0.1.beta.3")
+        assertNewer("14.0.1.2", "14.0.1")
+        assertFalse(checker.isNewer("14.0.1.beta.3", "14.0.1-beta3"))
+        assertFalse(checker.isNewer("14.0.1-beta3", "14.0.1.beta.3"))
+    }
+
     private fun assertNewer(newer: String, older: String) {
         assertTrue("$newer should outrank $older", checker.isNewer(newer, older))
         assertFalse("$older should not outrank $newer", checker.isNewer(older, newer))

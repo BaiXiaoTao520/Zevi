@@ -81,6 +81,9 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<DownloadEntity>>
 
+    @Query("SELECT targetUri FROM downloads WHERE ownsTarget = 1 AND status IN ('queued', 'downloading')")
+    suspend fun pendingTargets(): List<String>
+
     @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloaded, totalBytes = :total WHERE id = :id AND status != 'cancelled'")
     suspend fun updateProgress(id: String, status: String, progress: Int, downloaded: Long, total: Long)
 

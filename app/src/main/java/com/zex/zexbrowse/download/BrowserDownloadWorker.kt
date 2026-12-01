@@ -102,10 +102,23 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         val id = inputData.getString(KEY_ID) ?: return@withContext Result.failure()
         val url = inputData.getString(KEY_URL) ?: return@withContext Result.failure()
         val uri = inputData.getString(KEY_URI)?.let(Uri::parse) ?: return@withContext Result.failure()
-        val record = database.downloadDao().find(id) ?: return@withContext Result.failure()
+        if (uri.scheme != "file") return@withContext runDownload(id, url, uri)
+        val target = try {
+            internalTarget(uri)
+        } catch (error: Exception) {
+            database.downloadDao().finishWithMessage(
+                id, "failed", error.message ?: applicationContext.getString(R.string.dl_err_unknown)
+            )
+            return@withContext Result.failure()
+        }
+        InternalDownloadFiles.whileUsing(target) { runDownload(id, url, uri) }
+    }
+
+    private suspend fun runDownload(id: String, url: String, uri: Uri): Result {
+        val record = database.downloadDao().find(id) ?: return Result.failure()
         if (!record.ownsTarget || record.targetUri != uri.toString()) {
             database.downloadDao().finishWithMessage(id, "failed", applicationContext.getString(R.string.dl_err_no_resume))
-            return@withContext Result.failure()
+            return Result.failure()
         }
         val fileName = inputData.getString(KEY_FILE_NAME).orEmpty()
         // 通知里也显示用户保存的名字，不把防重名的 -<id> 后缀暴露给用户
@@ -125,7 +138,7 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         // 声明在 try 之外：暂停时要把它写回记录，否则续传会从 0 重新开始
         var downloadedBytes: Long? = null
         var totalBytes = -1L
-        try {
+        return try {
             if (uri.scheme == "file") internalTarget(uri)
             var total = -1L
             // 续传起点：上次暂停/中断时已经落盘的字节数。
@@ -239,7 +252,7 @@ class BrowserDownloadWorker(appContext: Context, params: WorkerParameters) : Cor
         } catch (stopped: PauseOrCancel) {
             // 暂停与取消都表现为任务被停下，区别由记录状态决定，不看 isStopped
             withContext(NonCancellable) { settleStopped(id, downloadedBytes, totalBytes, uri) }
-            return@withContext Result.success()
+            Result.success()
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { settleStopped(id, downloadedBytes, totalBytes, uri) }
             throw cancelled

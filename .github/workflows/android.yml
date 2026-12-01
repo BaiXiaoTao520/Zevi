@@ -281,21 +281,23 @@ jobs:
           # GitHub 不会自动替换同名发布，历史预发布堆着只会让 Releases 列表越来越乱，
           # 客户端按版本号取最高时也容易翻到过期的构建。
           # 任何一条删除失败都直接让构建失败，避免出现「旧的还在、新的也发出去」的中间态。
-          set -e
-          TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
-            --jq '.[] | select(.isPrerelease) | .tagName')
+          set -eo pipefail
+          list_prerelease_tags() {
+            gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
+              jq -r '.[][] | select(.prerelease) | .tag_name'
+          }
+          TAGS=$(list_prerelease_tags)
           if [ -n "$TAGS" ]; then
             while IFS= read -r tag; do
               [ -z "$tag" ] && continue
               echo "删除旧 Pre-release：$tag"
-              gh release delete "$tag" --yes --cleanup-tag
+              gh release delete --yes --cleanup-tag -- "$tag"
             done <<< "$TAGS"
           else
             echo "没有需要清理的 Pre-release"
           fi
           # 复核：仍有残留就失败，不带着旧发布继续往下走
-          REMAIN=$(gh release list --limit 100 --json tagName,isPrerelease \
-            --jq '.[] | select(.isPrerelease) | .tagName')
+          REMAIN=$(list_prerelease_tags)
           if [ -n "$REMAIN" ]; then
             echo "错误：以下 Pre-release 未能删除：$REMAIN"
             exit 1
@@ -324,6 +326,10 @@ jobs:
           # 测试包的标签同样要签名：GitHub 的绿色 Verified 徽章只认签名标签，
           # 交给 action-gh-release 自动创建的轻量标签是没有签名的，永远不会有这个标记。
           RELEASE_TAG="v${{ steps.version.outputs.name }}"
+          REMOTE_TAG=$(git ls-remote --refs origin "refs/tags/$RELEASE_TAG")
+          if [ -n "$REMOTE_TAG" ]; then
+            git push origin ":refs/tags/$RELEASE_TAG"
+          fi
           git tag -d "$RELEASE_TAG" >/dev/null 2>&1 || true
           git tag -s "$RELEASE_TAG" -m "Zevi ${{ steps.version.outputs.name }}"
           git verify-tag "$RELEASE_TAG"

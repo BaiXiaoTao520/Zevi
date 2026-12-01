@@ -77,6 +77,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -301,6 +303,7 @@ import com.zex.zexbrowse.ExternalLinkDiagnostics
 import com.zex.zexbrowse.BuildConfig
 import com.zex.zexbrowse.R
 import coil.compose.AsyncImage
+import com.zex.zexbrowse.util.StorageCleanupResult
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1852,12 +1855,8 @@ private fun PageContent(
             onBack = goBack
         )
         Page.STORAGE -> StorageScreen(
-            clearBrowserData = { onComplete ->
-                browserViewModel.clearBrowserData { success ->
-                    Toast.makeText(context, context.getString(if (success) R.string.s050 else R.string.clear_data_failed), Toast.LENGTH_SHORT).show()
-                    onComplete()
-                }
-            },
+            clearCache = browserViewModel::clearStorageCache,
+            clearDownloads = browserViewModel::clearStorageDownloads,
             onBack = goBack
         )
         Page.HTTPS_ONLY -> HttpsOnlyScreen(
@@ -6847,20 +6846,6 @@ private data class StorageStats(
 private fun File.sizeRecursively(): Long =
     if (!exists()) 0L else walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
-/** 清理缓存目录 */
-private fun clearAppCache(context: android.content.Context) {
-    context.cacheDir.listFiles()?.forEach { file ->
-        runCatching { file.deleteRecursively() }
-    }
-}
-
-/** 删除已下载的文件；下载记录保留，用户可在下载记录页单独管理 */
-private fun clearDownloadFiles(context: android.content.Context) {
-    File(context.filesDir, "downloads").listFiles()?.forEach { file ->
-        runCatching { file.deleteRecursively() }
-    }
-}
-
 private fun formatSize(context: android.content.Context, bytes: Long): String =
     android.text.format.Formatter.formatFileSize(context, bytes)
 
@@ -6873,7 +6858,8 @@ private fun formatSize(context: android.content.Context, bytes: Long): String =
  */
 @Composable
 private fun StorageScreen(
-    clearBrowserData: (onComplete: () -> Unit) -> Unit,
+    clearCache: (includeBrowserData: Boolean, onComplete: (StorageCleanupResult) -> Unit) -> Unit,
+    clearDownloads: (onComplete: (StorageCleanupResult) -> Unit) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -6882,6 +6868,12 @@ private fun StorageScreen(
     var scanning by remember { mutableStateOf(true) }
     var step by remember { mutableStateOf(0) }
     var showClearConfirmation by remember { mutableStateOf(false) }
+    val appContext = context.applicationContext
+    fun showCleanupResult(success: Boolean, successMessage: Int) {
+        val message = context.getString(if (success) successMessage else R.string.clear_data_failed)
+        Toast.makeText(appContext, message, Toast.LENGTH_SHORT).show()
+    }
+
     // 进度条用 Animatable 平滑推进：三段扫描本身几十毫秒就结束，
     // 直接把 0 → 1/3 → 2/3 → 1 赋值会让进度条一格一格跳，看起来像卡住。
     val progressAnim = remember { Animatable(0f) }
@@ -7067,12 +7059,9 @@ private fun StorageScreen(
                             container = MaterialTheme.colorScheme.tertiaryContainer,
                             content = MaterialTheme.colorScheme.onTertiaryContainer,
                             onClear = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { clearAppCache(context) }
-                                    Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
-                                    // 只把这一项归零，不重新扫描：清理后自动重扫会让数字整体跳一下，
-                                    // 想看真实数字重新进页面即可
-                                    stats = stats?.copy(cache = 0L)
+                                clearCache(false) { result ->
+                                    result.remainingBytes?.let { bytes -> stats = stats?.copy(cache = bytes) }
+                                    showCleanupResult(result.success, R.string.storage_cleared)
                                 }
                             }
                         )
@@ -7084,10 +7073,9 @@ private fun StorageScreen(
                             container = MaterialTheme.colorScheme.primaryContainer,
                             content = MaterialTheme.colorScheme.onPrimaryContainer,
                             onClear = {
-                                scope.launch {
-                                    withContext(Dispatchers.IO) { clearDownloadFiles(context) }
-                                    Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
-                                    stats = stats?.copy(downloads = 0L)
+                                clearDownloads { result ->
+                                    result.remainingBytes?.let { bytes -> stats = stats?.copy(downloads = bytes) }
+                                    showCleanupResult(result.success, R.string.s050)
                                 }
                             }
                         )
@@ -7125,14 +7113,9 @@ private fun StorageScreen(
     if (showClearConfirmation) {
         ConfirmDialog(stringResource(R.string.s353), stringResource(R.string.s354), {
             showClearConfirmation = false
-            scope.launch {
-                // 应用自身的 cacheDir 不在 GeckoView 的清理范围内：
-                // 只调 clearData 的话，页面上显示的「缓存」数字一点都不会变。
-                withContext(Dispatchers.IO) { clearAppCache(context) }
-                clearBrowserData {
-                    // 清理后不重新扫描，只把缓存归零，避免数字整体跳一下
-                    stats = stats?.copy(cache = 0L)
-                }
+            clearCache(true) { result ->
+                result.remainingBytes?.let { bytes -> stats = stats?.copy(cache = bytes) }
+                showCleanupResult(result.success, R.string.s050)
             }
         }, { showClearConfirmation = false })
     }
@@ -9506,14 +9489,14 @@ private fun UpdateSettingsSheet(
                         )
                     }
                     AnimatedVisibility(visible = channelExpanded) {
-                        Column(Modifier.fillMaxWidth()) {
+                        Column(Modifier.fillMaxWidth().selectableGroup()) {
                             listOf(
                                 "stable" to R.string.update_channel_stable,
                                 "beta" to R.string.update_channel_beta
                             ).forEach { (value, label) ->
                                 Row(
                                     Modifier.fillMaxWidth()
-                                        .clickable {
+                                        .selectable(selected = channel == value, role = Role.RadioButton) {
                                             // 选中即生效：写入设置后，自动检查的 LaunchedEffect 会重新跑一次
                                             onChannelChange(value)
                                             channelExpanded = false

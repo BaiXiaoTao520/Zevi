@@ -20,6 +20,8 @@ import com.zex.zexbrowse.data.CUSTOM_SEARCH_PREFIX
 import com.zex.zexbrowse.data.HistoryEntity
 import com.zex.zexbrowse.download.DownloadFileName
 import com.zex.zexbrowse.download.DownloadScheduler
+import com.zex.zexbrowse.util.StorageCleanupResult
+import com.zex.zexbrowse.util.clearStorageDirectory
 import com.zex.zexbrowse.data.BrowserSettings
 import com.zex.zexbrowse.data.FakeSites
 import com.zex.zexbrowse.data.MainlandSearchEngines
@@ -1427,6 +1429,28 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             withContext(Dispatchers.Main) { onComplete(result.isSuccess) }
         }
     }
+    internal fun clearStorageCache(includeBrowserData: Boolean, onComplete: (StorageCleanupResult) -> Unit) {
+        applicationScope.launch {
+            val app = getApplication<Application>()
+            // Delete the app cache before asking Gecko to clear its own data.
+            val result = clearStorageDirectory(app.cacheDir) { error ->
+                android.util.Log.w("StorageCleanup", "Could not clean or measure the cache", error)
+            }
+            if (includeBrowserData) {
+                clearBrowserData { success -> onComplete(result.copy(success = result.success && success)) }
+            } else {
+                withContext(Dispatchers.Main) { onComplete(result) }
+            }
+        }
+    }
+
+    internal fun clearStorageDownloads(onComplete: (StorageCleanupResult) -> Unit) {
+        applicationScope.launch {
+            val result = downloadScheduler.clearInactiveFiles()
+            withContext(Dispatchers.Main) { onComplete(result) }
+        }
+    }
+
     fun clearBrowserData(cookies: Boolean = true, cache: Boolean = true, history: Boolean = true, onComplete: (Boolean) -> Unit = {}) {
         var flags = 0L
         if (cookies) flags = flags or StorageController.ClearFlags.COOKIES or StorageController.ClearFlags.DOM_STORAGES
