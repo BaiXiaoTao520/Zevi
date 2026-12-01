@@ -176,6 +176,8 @@ abstract class BrowserDatabase : RoomDatabase() {
 data class BrowserSettings(
     val darkMode: String = "system",
     val forceDarkWeb: Boolean = false,
+    /** Root 静默安装：仅对 APK 家族的安装包生效，开启前必须确认设备已有 root */
+    val rootSilentInstall: Boolean = false,
     val cookiesEnabled: Boolean = true,
     val userAgentMode: String = "geckoview",
     val customUserAgentTitle: String = "自定义",
@@ -264,6 +266,7 @@ fun resolveCustomSearchTemplate(settings: BrowserSettings): String {
 class SettingsStore(private val context: Context) {
     private val modeKey = stringPreferencesKey("theme_mode")
     private val forceDarkWebKey = booleanPreferencesKey("force_dark_web")
+    private val rootSilentInstallKey = booleanPreferencesKey("root_silent_install")
     private val userAgentModeKey = stringPreferencesKey("user_agent_mode")
     private val customUserAgentTitleKey = stringPreferencesKey("custom_user_agent_title")
     private val customUserAgentKey = stringPreferencesKey("custom_user_agent")
@@ -305,6 +308,7 @@ class SettingsStore(private val context: Context) {
         BrowserSettings(
             darkMode = preferences[modeKey] ?: "system",
             forceDarkWeb = preferences[forceDarkWebKey] ?: false,
+            rootSilentInstall = preferences[rootSilentInstallKey] ?: false,
             cookiesEnabled = preferences[cookiesKey] ?: true,
             userAgentMode = preferences[userAgentModeKey] ?: "geckoview",
             customUserAgentTitle = preferences[customUserAgentTitleKey] ?: "自定义",
@@ -356,6 +360,7 @@ class SettingsStore(private val context: Context) {
 
     suspend fun mode(value: String) = update { it[modeKey] = value }
     suspend fun forceDarkWeb(value: Boolean) = update { it[forceDarkWebKey] = value }
+    suspend fun rootSilentInstall(value: Boolean) = update { it[rootSilentInstallKey] = value }
     suspend fun quickSites(value: String) = update { it[quickSitesKey] = value }
     suspend fun cookies(value: Boolean) = update { it[cookiesKey] = value }
     suspend fun userAgentMode(value: String) = update { it[userAgentModeKey] = value }
