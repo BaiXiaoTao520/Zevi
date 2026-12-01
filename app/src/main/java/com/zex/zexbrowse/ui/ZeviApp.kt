@@ -1611,7 +1611,13 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                     }
                 )
             }
-            startupUpdate?.let { release -> UpdateDialog(release = release, onDismiss = { startupUpdate = null }) }
+            startupUpdate?.let { release ->
+                UpdateDialog(
+                    release = release,
+                    rootSilentInstall = settings.rootSilentInstall,
+                    onDismiss = { startupUpdate = null }
+                )
+            }
             if (sponsorInfo) SponsorDialog(onDismiss = { sponsorInfo = false })
             // 语言选择面板：挂在当前页之上，点入口就直接弹出，不经过页面切换
             if (showLanguageSheet) {
@@ -1748,6 +1754,7 @@ private fun PageContent(
         )
         Page.APP_RECOMMENDATIONS -> AppRecommendationsScreen(
             browserViewModel = browserViewModel,
+            rootSilentInstall = settings.rootSilentInstall,
             onBack = goBack
         )
         Page.INCOGNITO -> IncognitoHomeScreen(
@@ -2340,7 +2347,7 @@ private enum class RecommendScreenState { LOADING, OFFLINE, READY }
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, onBack: () -> Unit) {
+private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, rootSilentInstall: Boolean, onBack: () -> Unit) {
     // 当前打开的分类；为 null 时展示分类卡片列表
     var openCategory by remember { mutableStateOf<RecommendCategory?>(null) }
     // 屏幕状态：加载中 / 不通 / 已就绪
@@ -2361,6 +2368,7 @@ private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, onBack:
         RecommendCategoryScreen(
             category = category,
             browserViewModel = browserViewModel,
+            rootSilentInstall = rootSilentInstall,
             onBack = { openCategory = null }
         )
         return
@@ -2495,9 +2503,11 @@ private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, onBack:
 private fun RecommendCategoryScreen(
     category: RecommendCategory,
     browserViewModel: BrowserViewModel,
+    rootSilentInstall: Boolean,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var detail by remember { mutableStateOf<RecommendedApp?>(null) }
     var downloadingApp by remember { mutableStateOf<RecommendedApp?>(null) }
     var downloadId by remember { mutableStateOf<String?>(null) }
@@ -2562,7 +2572,7 @@ private fun RecommendCategoryScreen(
             app = app,
             downloads = browserViewModel.downloads,
             downloadId = downloadId,
-            onInstall = { record -> openDownload(context, record) },
+            onInstall = { record -> installDownloadEntry(context, record, rootSilentInstall, scope) },
             onCancelDownload = {
                 // 按地址定位任务：记录 Id 可能还没回填，但地址一定是对的
                 browserViewModel.cancelAndRemoveDownloadByUrl(app.downloadUrl)
@@ -4914,23 +4924,7 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, rootSilentInstall: Bool
         val name = originalFileName(item.fileName, item.id)
         InstallConfirmSheet(
             name = name,
-            onConfirm = {
-                scope.launch {
-                    // 面板已经播完收起动画，这里再提示「正在安装」
-                    Toast.makeText(context, context.getString(R.string.install_started, name), Toast.LENGTH_SHORT).show()
-                    if (rootSilentInstall) {
-                        val result = withContext(Dispatchers.IO) { installDownloadWithRoot(context, item) }
-                        Toast.makeText(
-                            context,
-                            context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    } else {
-                        // 没有 root 时只能交给系统安装器，安装结果不可观测
-                        openDownload(context, item)
-                    }
-                }
-            },
+            onConfirm = { installDownloadEntry(context, item, rootSilentInstall, scope) },
             onDismiss = { installTarget = null }
         )
     }
@@ -5082,6 +5076,49 @@ private fun HistoryScreen(viewModel: BrowserViewModel, hasSearchHistory: Boolean
             showClearConfirmation = false
         }, { showClearConfirmation = false })
     }
+}
+
+/**
+ * 安装一条下载记录里的文件。
+ *
+ * 开了 Root 静默安装就直接走 pm（支持 content:// 与拆分包），
+ * 没开则交给系统安装器——系统不回传结果，所以只能提示「正在安装」。
+ */
+private fun installDownloadEntry(
+    context: android.content.Context,
+    item: DownloadEntity,
+    rootSilentInstall: Boolean,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    if (!rootSilentInstall) {
+        openDownload(context, item)
+        return
+    }
+    val name = originalFileName(item.fileName, item.id)
+    scope.launch {
+        Toast.makeText(context, context.getString(R.string.install_started, name), Toast.LENGTH_SHORT).show()
+        val result = withContext(Dispatchers.IO) { installDownloadWithRoot(context, item) }
+        Toast.makeText(
+            context,
+            context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+}
+
+/** 安装一个本地 APK 文件：应用内更新下载完成后走这里 */
+private suspend fun installLocalApkWithRoot(
+    context: android.content.Context,
+    file: java.io.File,
+    displayName: String
+) {
+    Toast.makeText(context, context.getString(R.string.install_started, displayName), Toast.LENGTH_SHORT).show()
+    val result = withContext(Dispatchers.IO) { RootInstaller.install(context, file) }
+    Toast.makeText(
+        context,
+        context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, displayName),
+        Toast.LENGTH_SHORT
+    ).show()
 }
 
 private fun openUpdateApk(context: android.content.Context, file: java.io.File) {
@@ -6994,12 +7031,21 @@ private fun RootInstallConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit
                     }
                 }
                 Spacer(Modifier.width(14.dp))
-                Text(
-                    stringResource(R.string.root_install_warning_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Column {
+                    Text(
+                        stringResource(R.string.root_install_warning_title),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    // 只有一行大标题太单薄，补一句引导，让用户先读说明再决定
+                    Text(
+                        stringResource(R.string.root_install_warning_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -9271,7 +9317,13 @@ private fun AboutScreen(
         )
     }
 
-    update?.let { release -> UpdateDialog(release = release, onDismiss = { update = null }) }
+    update?.let { release ->
+        UpdateDialog(
+            release = release,
+            rootSilentInstall = settings.rootSilentInstall,
+            onDismiss = { update = null }
+        )
+    }
     message?.let { content ->
         AppDialog(
             onDismissRequest = { message = null },
@@ -9938,7 +9990,7 @@ private fun SponsorDialog(onDismiss: () -> Unit) {
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun UpdateDialog(release: ReleaseInfo, onDismiss: () -> Unit) {
+private fun UpdateDialog(release: ReleaseInfo, rootSilentInstall: Boolean, onDismiss: () -> Unit) {
     // 用户点了「下载」后切换到独立下载窗口；为空表示仍在简介窗口
     var stage by remember { mutableStateOf<ReleaseInfo?>(null) }
 
@@ -9956,7 +10008,7 @@ private fun UpdateDialog(release: ReleaseInfo, onDismiss: () -> Unit) {
             onDismiss = onDismiss
         )
     } else {
-        UpdateDownloadDialog(release = current, onBack = onDismiss)
+        UpdateDownloadDialog(release = current, rootSilentInstall = rootSilentInstall, onBack = onDismiss)
     }
 }
 
@@ -10278,7 +10330,7 @@ private fun UpdateIntroDialog(
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun UpdateDownloadDialog(release: ReleaseInfo, onBack: () -> Unit) {
+private fun UpdateDownloadDialog(release: ReleaseInfo, rootSilentInstall: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val fileName = "Zevi-${release.version}.apk"
@@ -10286,6 +10338,7 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, onBack: () -> Unit) {
     val channel = stringResource(R.string.s429)
 
     var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var installing by remember { mutableStateOf(false) }
     // attempt 变化会重启 LaunchedEffect，用于「重试」
     var attempt by remember { mutableStateOf(0) }
     var progress by remember { mutableStateOf(0) }
@@ -10342,7 +10395,7 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, onBack: () -> Unit) {
         skipPartiallyExpanded = true,
         // Read the job at transition time, including immediately after Cancel clears it.
         confirmValueChange = remember {
-            { target -> target != SheetValue.Hidden || downloadJob?.isActive != true }
+            { target -> target != SheetValue.Hidden || (!installing && downloadJob?.isActive != true) }
         }
     )
     val animateDismiss: () -> Unit = {
@@ -10353,8 +10406,12 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, onBack: () -> Unit) {
     }
 
     ModalBottomSheet(
-        // 下载进行中不允许点外部关闭，避免文件残留；需用「取消」按钮
-        onDismissRequest = { if (downloadJob?.isActive != true) { cancelAndClean(); onBack() } },
+        onDismissRequest = {
+            if (!installing && downloadJob?.isActive != true) {
+                cancelAndClean()
+                onBack()
+            }
+        },
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -10397,14 +10454,31 @@ private fun UpdateDownloadDialog(release: ReleaseInfo, onBack: () -> Unit) {
             ) {
                 // 三种状态下的「取消」都停下载并删除文件（含已完成的安装包），不留残留
                 OutlinedButton(
-                    onClick = { cancelAndClean(); animateDismiss() },
+                    onClick = { if (!installing) { cancelAndClean(); animateDismiss() } },
+                    enabled = !installing,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(stringResource(R.string.s071))
                 }
                 when {
                     result != null -> Button(
-                        onClick = { openUpdateApk(context, result!!.file); animateDismiss() },
+                        onClick = {
+                            if (!installing) {
+                                val file = result!!.file
+                                if (rootSilentInstall) {
+                                    installing = true
+                                    scope.launch {
+                                        installLocalApkWithRoot(context, file, "Zevi-${release.version}")
+                                        installing = false
+                                        animateDismiss()
+                                    }
+                                } else {
+                                    openUpdateApk(context, file)
+                                    animateDismiss()
+                                }
+                            }
+                        },
+                        enabled = !installing,
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.OpenInNew, null, modifier = Modifier.size(18.dp))

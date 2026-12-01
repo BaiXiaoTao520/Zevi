@@ -100,6 +100,7 @@
     <string name="root_install_desc">僅對 APK、APKS 等安裝包生效，需要裝置已取得 root 權限</string>
     <string name="root_install_no_root">裝置沒有 root 權限，無法開啟</string>
     <string name="root_install_warning_title">安全提醒</string>
+    <string name="root_install_warning_subtitle">請認真閱讀以下說明，再決定是否開啟</string>
     <string name="root_install_warning_body">請勿下載或安裝來源不明的軟體，這類安裝包可能被替換為假冒應用程式，或攜帶木馬、病毒。\n\n開啟後，本應用程式將繞過系統安裝介面直接安裝 APK：安裝過程中不會出現系統級提示，你也無法在安裝時檢視權限申請。\n\n若因開啟此選項導致裝置異常、資料遺失或帳號被盜，開發者不承擔任何責任，也無法遠端修復，需要你自行解決系統問題。</string>
     <string name="root_install_cancel">算了</string>
     <string name="root_install_enable">開啟</string>
