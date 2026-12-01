@@ -226,8 +226,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -9441,11 +9443,20 @@ private fun UpdateSettingsSheet(
             var channelExpanded by remember { mutableStateOf(false) }
             val betaChannel = channel == "beta"
             val (channelBg, channelFg) = cardIconColors(LocalVibrantTheme.current, 1)
+            val channelStateDescription = stringResource(
+                if (channelExpanded) R.string.update_channel_expanded else R.string.update_channel_collapsed
+            )
+            val channelClickLabel = stringResource(
+                if (channelExpanded) R.string.update_channel_collapse else R.string.update_channel_expand
+            )
             // 点击面放在整张卡片上：只给标题行加 clickable 的话，
             // 水波纹只铺到卡片上半截，展开后看着像被切了一刀。
             Card(
                 onClick = { channelExpanded = !channelExpanded },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().semantics {
+                    stateDescription = channelStateDescription
+                    onClick(label = channelClickLabel, action = null)
+                },
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
@@ -9497,7 +9508,6 @@ private fun UpdateSettingsSheet(
                                 Row(
                                     Modifier.fillMaxWidth()
                                         .selectable(selected = channel == value, role = Role.RadioButton) {
-                                            // 选中即生效：写入设置后，自动检查的 LaunchedEffect 会重新跑一次
                                             onChannelChange(value)
                                             channelExpanded = false
                                         }

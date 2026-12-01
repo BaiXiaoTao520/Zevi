@@ -89,6 +89,10 @@
     <string name="update_channel_desc">決定檢測哪一類版本更新，切換後立即生效</string>
     <string name="update_channel_stable">正式版</string>
     <string name="update_channel_beta">Beta 版</string>
+    <string name="update_channel_expanded">已展開</string>
+    <string name="update_channel_collapsed">已收起</string>
+    <string name="update_channel_expand">展開更新通道</string>
+    <string name="update_channel_collapse">收起更新通道</string>
     <string name="update_beta_warning">你即將更新到 Beta 版，可能存在不穩定情況，請慎重考慮。</string>
     <string name="update_beta_download">瀏覽器下載</string>
     <string name="s072">下載 %1$s</string>
