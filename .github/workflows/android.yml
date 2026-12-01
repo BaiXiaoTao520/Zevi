@@ -273,19 +273,32 @@ jobs:
           cd "$RUNNER_TEMP/out"
           sha256sum -- "$NAME.apk" > SHA256SUMS.txt
 
-      - name: 删除同版本旧 Pre-release
+      - name: 清理全部旧 Pre-release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v${{ steps.version.outputs.name }}
         run: |
-          # GitHub 不会自动替换同名发布：同一版本重跑时必须先清掉旧的，
-          # 否则标签已存在会让创建失败，或者留下两份指向不同提交的产物。
-          # 版本号变了则是另一个标签，自然会生成一个新的 Pre-release。
-          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release delete "$RELEASE_TAG" --yes --cleanup-tag
+          # 每次发测试包前先清空所有旧的 Pre-release：
+          # GitHub 不会自动替换同名发布，历史预发布堆着只会让 Releases 列表越来越乱，
+          # 客户端按版本号取最高时也容易翻到过期的构建。
+          # 任何一条删除失败都直接让构建失败，避免出现「旧的还在、新的也发出去」的中间态。
+          set -e
+          TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease) | .tagName')
+          if [ -n "$TAGS" ]; then
+            while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              echo "删除旧 Pre-release：$tag"
+              gh release delete "$tag" --yes --cleanup-tag
+            done <<< "$TAGS"
+          else
+            echo "没有需要清理的 Pre-release"
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" >/dev/null 2>&1; then
-            git push origin ":refs/tags/$RELEASE_TAG"
+          # 复核：仍有残留就失败，不带着旧发布继续往下走
+          REMAIN=$(gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease) | .tagName')
+          if [ -n "$REMAIN" ]; then
+            echo "错误：以下 Pre-release 未能删除：$REMAIN"
+            exit 1
           fi
 
       - name: 发布 Pre-release 并上传 APK

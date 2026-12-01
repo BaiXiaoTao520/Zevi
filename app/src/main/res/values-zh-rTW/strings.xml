@@ -803,7 +803,9 @@
     <string name="storage_breakdown">佔用明細</string>
     <string name="storage_cache">快取</string>
     <string name="storage_downloads">下載檔案</string>
-    <string name="storage_app_data">應用程式資料</string>
+    <string name="storage_other_data">其他資料</string>
+    <string name="storage_other_desc">包含瀏覽資料、站點設定、書籤與歷史記錄等，清理後部分網站需要重新登入</string>
+    <string name="storage_clear_action">清理%1$s</string>
     <string name="storage_clear_cache">清理快取</string>
     <string name="storage_clear_all">清除快取與 Cookie</string>
     <string name="storage_cleared">快取已清理</string>

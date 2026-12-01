@@ -1236,10 +1236,11 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
             }
         }
     }
-    LaunchedEffect(settings.autoCheckUpdates, settings.updateChannel) {
+    // 只在「开启自动检查」时查一次。切换更新通道不在这里重查：
+    // 用户只是改了个偏好，不该立刻弹出新版本面板；下次启动或手动检查时才生效。
+    LaunchedEffect(settings.autoCheckUpdates) {
         if (settings.autoCheckUpdates) {
             val checker = UpdateChecker()
-            // 切到 Beta 通道后要重新查一次，否则要等下次启动才会收到预发布版
             val prerelease = settings.updateChannel == "beta"
             startupUpdate = runCatching { checker.latest(includePrerelease = prerelease) }
                 .getOrNull()?.takeIf { checker.isNewer(it.version) }
@@ -6827,6 +6828,8 @@ private fun CookieSettingsScreen(
 
 /** 扫描态的最短展示时长：保证用户能看清「在扫什么」，不影响统计结果的真实性 */
 private const val MinScanDisplayMillis = 1600L
+/** 扫描进度条每推进一段的动画时长：三段合计约 1.35 秒，配合最短展示时长约 1.6 秒 */
+private const val ScanStageMillis = 450
 
 /** 一次存储统计的结果：各目录实际占用与设备容量，单位均为字节 */
 private data class StorageStats(
@@ -6851,6 +6854,13 @@ private fun clearAppCache(context: android.content.Context) {
     }
 }
 
+/** 删除已下载的文件；下载记录保留，用户可在下载记录页单独管理 */
+private fun clearDownloadFiles(context: android.content.Context) {
+    File(context.filesDir, "downloads").listFiles()?.forEach { file ->
+        runCatching { file.deleteRecursively() }
+    }
+}
+
 private fun formatSize(context: android.content.Context, bytes: Long): String =
     android.text.format.Formatter.formatFileSize(context, bytes)
 
@@ -6870,34 +6880,35 @@ private fun StorageScreen(
     val scope = rememberCoroutineScope()
     var stats by remember { mutableStateOf<StorageStats?>(null) }
     var scanning by remember { mutableStateOf(true) }
-    var progress by remember { mutableStateOf(0f) }
     var step by remember { mutableStateOf(0) }
     var showClearConfirmation by remember { mutableStateOf(false) }
+    // 进度条用 Animatable 平滑推进：三段扫描本身几十毫秒就结束，
+    // 直接把 0 → 1/3 → 2/3 → 1 赋值会让进度条一格一格跳，看起来像卡住。
+    val progressAnim = remember { Animatable(0f) }
 
     // 真实扫描：缓存、下载、其余数据三段分别统计，每段结束才推进进度。
-    // 不做「假装转两秒」的假动画——进度条走到哪，就说明真扫到了哪。
+    // 数字都读自文件系统本身，进度条只是把真实进度平滑地画出来。
     val refresh: () -> Unit = {
         scope.launch {
             scanning = true
             stats = null
-            progress = 0f
             step = 0
+            progressAnim.snapTo(0f)
             val startedAt = SystemClock.elapsedRealtime()
             val cache = withContext(Dispatchers.IO) { context.cacheDir.sizeRecursively() }
-            progress = 1f / 3f
             step = 1
+            progressAnim.animateTo(1f / 3f, tween(ScanStageMillis, easing = FastOutSlowInEasing))
             val downloads = withContext(Dispatchers.IO) { File(context.filesDir, "downloads").sizeRecursively() }
-            progress = 2f / 3f
             step = 2
+            progressAnim.animateTo(2f / 3f, tween(ScanStageMillis, easing = FastOutSlowInEasing))
             val appData = withContext(Dispatchers.IO) {
                 val databases = context.getDatabasePath("zexbrowse.db").parentFile?.sizeRecursively() ?: 0L
                 (context.filesDir.sizeRecursively() - downloads).coerceAtLeast(0L) + databases
             }
-            progress = 1f
             step = 3
+            progressAnim.animateTo(1f, tween(ScanStageMillis, easing = FastOutSlowInEasing))
             val stat = runCatching { android.os.StatFs(context.filesDir.absolutePath) }.getOrNull()
-            // 真实扫描通常几十毫秒就结束，直接切结果会像「闪了一下」。
-            // 这里只是把扫描态的展示时间补到下限，数字仍然是刚才真扫出来的值。
+            // 三段动画已经把时间撑起来了，这里只兜住极小数据集的情况
             val elapsed = SystemClock.elapsedRealtime() - startedAt
             if (elapsed < MinScanDisplayMillis) delay(MinScanDisplayMillis - elapsed)
             stats = StorageStats(
@@ -6910,6 +6921,8 @@ private fun StorageScreen(
             scanning = false
         }
     }
+    // 只在进入页面时扫一次：清理之后不再自动重扫，避免数字跳来跳去；
+    // 想看新数字重新进这个页面即可。
     LaunchedEffect(Unit) { refresh() }
 
     Scaffold(topBar = {
@@ -6967,12 +6980,12 @@ private fun StorageScreen(
                         }
                         Spacer(Modifier.height(18.dp))
                         LinearProgressIndicator(
-                            progress = { progress.coerceIn(0f, 1f) },
+                            progress = { progressAnim.value.coerceIn(0f, 1f) },
                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape)
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            "${(progress * 100).toInt()}%",
+                            "${(progressAnim.value * 100).toInt()}%",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -7052,7 +7065,16 @@ private fun StorageScreen(
                             value = formatSize(context, current.cache),
                             icon = Icons.Rounded.Folder,
                             container = MaterialTheme.colorScheme.tertiaryContainer,
-                            content = MaterialTheme.colorScheme.onTertiaryContainer
+                            content = MaterialTheme.colorScheme.onTertiaryContainer,
+                            onClear = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { clearAppCache(context) }
+                                    Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
+                                    // 只把这一项归零，不重新扫描：清理后自动重扫会让数字整体跳一下，
+                                    // 想看真实数字重新进页面即可
+                                    stats = stats?.copy(cache = 0L)
+                                }
+                            }
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 68.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         StorageRow(
@@ -7060,11 +7082,18 @@ private fun StorageScreen(
                             value = formatSize(context, current.downloads),
                             icon = Icons.Default.Download,
                             container = MaterialTheme.colorScheme.primaryContainer,
-                            content = MaterialTheme.colorScheme.onPrimaryContainer
+                            content = MaterialTheme.colorScheme.onPrimaryContainer,
+                            onClear = {
+                                scope.launch {
+                                    withContext(Dispatchers.IO) { clearDownloadFiles(context) }
+                                    Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
+                                    stats = stats?.copy(downloads = 0L)
+                                }
+                            }
                         )
                         HorizontalDivider(modifier = Modifier.padding(start = 68.dp, end = 16.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         StorageRow(
-                            label = stringResource(R.string.storage_app_data),
+                            label = stringResource(R.string.storage_other_data),
                             value = formatSize(context, current.appData),
                             icon = Icons.Default.Storage,
                             container = MaterialTheme.colorScheme.secondaryContainer,
@@ -7073,25 +7102,20 @@ private fun StorageScreen(
                         Spacer(Modifier.height(6.dp))
                     }
                 }
+                // 其他数据是什么：说明放在卡片下方，不挤占明细行的空间
+                Text(
+                    stringResource(R.string.storage_other_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
                 Spacer(Modifier.height(4.dp))
                 Button(
-                    onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { clearAppCache(context) }
-                            Toast.makeText(context, context.getString(R.string.storage_cleared), Toast.LENGTH_SHORT).show()
-                            refresh()
-                        }
-                    },
+                    onClick = { showClearConfirmation = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(Icons.Default.Delete, null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text(stringResource(R.string.storage_clear_cache))
-                }
-                OutlinedButton(
-                    onClick = { showClearConfirmation = true },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
                     Text(stringResource(R.string.storage_clear_all))
                 }
             }
@@ -7101,19 +7125,28 @@ private fun StorageScreen(
     if (showClearConfirmation) {
         ConfirmDialog(stringResource(R.string.s353), stringResource(R.string.s354), {
             showClearConfirmation = false
-            clearBrowserData(refresh)
+            scope.launch {
+                // 应用自身的 cacheDir 不在 GeckoView 的清理范围内：
+                // 只调 clearData 的话，页面上显示的「缓存」数字一点都不会变。
+                withContext(Dispatchers.IO) { clearAppCache(context) }
+                clearBrowserData {
+                    // 清理后不重新扫描，只把缓存归零，避免数字整体跳一下
+                    stats = stats?.copy(cache = 0L)
+                }
+            }
         }, { showClearConfirmation = false })
     }
 }
 
-/** 明细行：彩色图标块 + 名称 + 大小 */
+/** 明细行：彩色图标块 + 名称 +（可选）清理按钮 + 大小 */
 @Composable
 private fun StorageRow(
     label: String,
     value: String?,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     container: androidx.compose.ui.graphics.Color,
-    content: androidx.compose.ui.graphics.Color
+    content: androidx.compose.ui.graphics.Color,
+    onClear: (() -> Unit)? = null
 ) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -7130,6 +7163,17 @@ private fun StorageRow(
         }
         Spacer(Modifier.width(12.dp))
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        // 清理按钮贴着名称放，比挪到最右侧更容易和「清哪一项」对上
+        if (onClear != null) {
+            IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                Icon(
+                    Icons.Default.Delete,
+                    stringResource(R.string.storage_clear_action, label),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
         Text(
             value ?: stringResource(R.string.storage_scanning),
             style = MaterialTheme.typography.bodyMedium,
@@ -9414,16 +9458,17 @@ private fun UpdateSettingsSheet(
             var channelExpanded by remember { mutableStateOf(false) }
             val betaChannel = channel == "beta"
             val (channelBg, channelFg) = cardIconColors(LocalVibrantTheme.current, 1)
+            // 点击面放在整张卡片上：只给标题行加 clickable 的话，
+            // 水波纹只铺到卡片上半截，展开后看着像被切了一刀。
             Card(
+                onClick = { channelExpanded = !channelExpanded },
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 Column(Modifier.fillMaxWidth()) {
                     Row(
-                        Modifier.fillMaxWidth()
-                            .clickable { channelExpanded = !channelExpanded }
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Surface(

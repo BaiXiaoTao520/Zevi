@@ -803,7 +803,9 @@
     <string name="storage_breakdown">占用明细</string>
     <string name="storage_cache">缓存</string>
     <string name="storage_downloads">下载文件</string>
-    <string name="storage_app_data">应用数据</string>
+    <string name="storage_other_data">其他数据</string>
+    <string name="storage_other_desc">包含浏览数据、站点设置、书签与历史记录等，清理后部分网站需要重新登录</string>
+    <string name="storage_clear_action">清理%1$s</string>
     <string name="storage_clear_cache">清理缓存</string>
     <string name="storage_clear_all">清除缓存与 Cookie</string>
     <string name="storage_cleared">缓存已清理</string>

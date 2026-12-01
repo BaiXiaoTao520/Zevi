@@ -172,7 +172,7 @@ abstract class BrowserDatabase : RoomDatabase() {
 
 data class BrowserSettings(
     val darkMode: String = "system",
-    val forceDarkWeb: Boolean = true,
+    val forceDarkWeb: Boolean = false,
     val cookiesEnabled: Boolean = true,
     val userAgentMode: String = "geckoview",
     val customUserAgentTitle: String = "自定义",
@@ -301,7 +301,7 @@ class SettingsStore(private val context: Context) {
     val settings = context.dataStore.data.catch { emit(safeFallbackPreferences()) }.map { preferences ->
         BrowserSettings(
             darkMode = preferences[modeKey] ?: "system",
-            forceDarkWeb = preferences[forceDarkWebKey] ?: true,
+            forceDarkWeb = preferences[forceDarkWebKey] ?: false,
             cookiesEnabled = preferences[cookiesKey] ?: true,
             userAgentMode = preferences[userAgentModeKey] ?: "geckoview",
             customUserAgentTitle = preferences[customUserAgentTitleKey] ?: "自定义",
