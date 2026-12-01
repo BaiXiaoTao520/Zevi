@@ -86,10 +86,13 @@
     <string name="s071">Cancel</string>
     <string name="update_later">Update later</string>
     <string name="update_channel_title">Update channel</string>
+    <string name="update_channel_desc">Choose which releases to check for. Takes effect immediately.</string>
     <string name="update_channel_stable">Stable</string>
     <string name="update_channel_beta">Beta</string>
-    <string name="update_channel_stable_desc">Only stable releases</string>
-    <string name="update_channel_beta_desc">Includes pre-releases, which may be unstable</string>
+    <string name="update_channel_expanded">Expanded</string>
+    <string name="update_channel_collapsed">Collapsed</string>
+    <string name="update_channel_expand">Expand update channels</string>
+    <string name="update_channel_collapse">Collapse update channels</string>
     <string name="update_beta_warning">You are about to update to a Beta build. It may be unstable, please proceed with caution.</string>
     <string name="update_beta_download">Download in browser</string>
     <string name="s072">Download %1$s</string>
