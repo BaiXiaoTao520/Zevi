@@ -226,6 +226,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -9420,9 +9421,16 @@ private fun UpdateSettingsSheet(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 Column(Modifier.fillMaxWidth()) {
+                    val channelStateDescription = stringResource(
+                        if (channelExpanded) R.string.update_channel_expanded else R.string.update_channel_collapsed
+                    )
+                    val channelClickLabel = stringResource(
+                        if (channelExpanded) R.string.update_channel_collapse else R.string.update_channel_expand
+                    )
                     Row(
                         Modifier.fillMaxWidth()
-                            .clickable { channelExpanded = !channelExpanded }
+                            .clickable(onClickLabel = channelClickLabel) { channelExpanded = !channelExpanded }
+                            .semantics { stateDescription = channelStateDescription }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
