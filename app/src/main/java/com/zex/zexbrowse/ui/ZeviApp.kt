@@ -113,6 +113,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.WifiOff
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Article
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.BugReport
@@ -294,6 +295,7 @@ import com.zex.zexbrowse.download.originalFileName
 import com.zex.zexbrowse.util.DebugInfo
 import com.zex.zexbrowse.util.DebugSettingsSnapshot
 import com.zex.zexbrowse.util.DebugUnlock
+import com.zex.zexbrowse.util.RootInstaller
 import com.zex.zexbrowse.download.DownloadManager
 import com.zex.zexbrowse.data.SecurityScanner
 import com.zex.zexbrowse.download.UpdateDownloadResult
@@ -1819,6 +1821,7 @@ private fun PageContent(
             setHardwareAcceleration = { scope.launch { settingsStore.hardwareAcceleration(it) } },
             setColorTheme = { scope.launch { settingsStore.colorTheme(it) } },
             setCustomColor = { scope.launch { settingsStore.customColor(it) } },
+            setRootSilentInstall = { scope.launch { settingsStore.rootSilentInstall(it) } },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onDownloadDirectory = { navigate(Page.DOWNLOAD_DIRECTORY) },
             onBack = goBack
@@ -1898,7 +1901,11 @@ private fun PageContent(
             )
         }
         Page.NOTIFICATION -> NotificationSettingsScreen(onBack = goBack)
-        Page.DOWNLOADS -> DownloadsScreen(browserViewModel, onBack = goBack)
+        Page.DOWNLOADS -> DownloadsScreen(
+            viewModel = browserViewModel,
+            rootSilentInstall = settings.rootSilentInstall,
+            onBack = goBack
+        )
         Page.BOOKMARKS -> BookmarksScreen(
             settings = settings,
             setQuickSites = { scope.launch { settingsStore.quickSites(it) } },
@@ -4819,9 +4826,12 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, inc
 }
 
 @Composable
-private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+private fun DownloadsScreen(viewModel: BrowserViewModel, rootSilentInstall: Boolean, onBack: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val downloads by viewModel.downloads.collectAsState(initial = emptyList())
+    // 待确认安装的条目：APK 家族的文件点开时先弹面板确认，不直接拉起安装器
+    var installTarget by remember { mutableStateOf<DownloadEntity?>(null) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     // 待删除集合与选择状态分开：菜单里的单项删除不应该把页面拖进选择模式
     var deleteTargets by remember { mutableStateOf(setOf<String>()) }
@@ -4871,7 +4881,10 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                         onPause = { viewModel.pauseDownload(item.id) },
                         onResume = { viewModel.resumeDownload(item.id) },
                         onRetry = { viewModel.retryDownload(item.id) },
-                        onOpen = { openDownload(context, item) },
+                        onOpen = {
+                            if (isInstallableArchive(item.fileName)) installTarget = item
+                            else openDownload(context, item)
+                        },
                         onShare = { shareDownload(context, item) },
                         onDelete = { deleteTargets = setOf(item.id); showDeleteConfirmation = true },
                         onViewLog = { logItemId = item.id }
@@ -4895,6 +4908,33 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     logItem?.let { item ->
         DownloadLogSheet(item = item, onDismiss = { logItemId = null })
     }
+    installTarget?.let { item ->
+        val name = originalFileName(item.fileName, item.id)
+        InstallConfirmSheet(
+            name = name,
+            onConfirm = {
+                scope.launch {
+                    // 面板已经播完收起动画，这里再提示「正在安装」
+                    Toast.makeText(context, context.getString(R.string.install_started, name), Toast.LENGTH_SHORT).show()
+                    if (rootSilentInstall) {
+                        val file = downloadFile(context, item)
+                        val result = if (file == null) Result.failure<Unit>(IllegalStateException("missing file"))
+                        else withContext(Dispatchers.IO) { RootInstaller.install(context, file) }
+                        Toast.makeText(
+                            context,
+                            context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    } else {
+                        // 没有 root 时只能交给系统安装器，安装结果不可观测
+                        openDownload(context, item)
+                    }
+                }
+            },
+            onDismiss = { installTarget = null }
+        )
+    }
+
     if (showDeleteConfirmation) AppDialog(onDismissRequest = { showDeleteConfirmation = false; selectedIds = emptySet(); deleteTargets = emptySet() }, icon = Icons.Default.Delete, destructive = true, title = { Text(stringResource(R.string.s142)) }, text = { Column { Text(stringResource(R.string.s143, deleteTargets.size)) ; CheckRow(stringResource(R.string.s144), deleteFiles) { deleteFiles = it } } }, confirmButton = { TextButton(onClick = { downloads.filter { it.id in deleteTargets }.forEach { viewModel.deleteDownload(it.id, it.targetUri, deleteFiles) }; Toast.makeText(context, context.getString(R.string.s050), Toast.LENGTH_SHORT).show(); selectedIds = emptySet(); deleteTargets = emptySet(); showDeleteConfirmation = false }) { Text(stringResource(R.string.s145)) } }, dismissButton = { dismiss -> TextButton(onClick = dismiss) { Text(stringResource(R.string.s071)) } })
 }
 
@@ -5083,6 +5123,103 @@ private fun openDownload(context: android.content.Context, item: DownloadEntity)
         Toast.makeText(context, context.getString(R.string.toast_no_file_app), Toast.LENGTH_SHORT).show()
     } catch (_: SecurityException) {
         Toast.makeText(context, context.getString(R.string.toast_allow_unknown), Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** APK 家族的安装包：点开时先确认再安装，不直接拉起安装器 */
+private fun isInstallableArchive(fileName: String): Boolean {
+    val lower = fileName.lowercase()
+    return lower.endsWith(".apk") || lower.endsWith(".apks") ||
+        lower.endsWith(".xapk") || lower.endsWith(".apkm")
+}
+
+/** 下载条目对应的本地文件；外部 SAF 目录或文件不存在时返回 null */
+private fun downloadFile(context: android.content.Context, item: DownloadEntity): java.io.File? {
+    val source = Uri.parse(item.targetUri)
+    if (source.scheme != "file") return null
+    return runCatching {
+        DownloadTarget.checkedFile(java.io.File(context.filesDir, "downloads"), java.io.File(source.path.orEmpty()))
+    }.getOrNull()?.takeIf { it.exists() }
+}
+
+/**
+ * 安装确认面板。
+ *
+ * 先播完收起动画再触发安装：面板还在屏幕上时弹 Toast 会盖在面板上，
+ * 看起来像「点了没反应、面板卡住」。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InstallConfirmSheet(name: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Download,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    stringResource(R.string.install_sheet_title, name),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Text(
+                stringResource(R.string.install_sheet_body),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        scope.launch {
+                            runCatching { sheetState.hide() }
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.s071))
+                }
+                Button(
+                    onClick = {
+                        scope.launch {
+                            runCatching { sheetState.hide() }
+                            onConfirm()
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.install_button))
+                }
+            }
+        }
     }
 }
 
@@ -6693,12 +6830,16 @@ private fun GeneralSettingsScreen(
     setHardwareAcceleration: (Boolean) -> Unit,
     setColorTheme: (String) -> Unit,
     setCustomColor: (String) -> Unit,
+    setRootSilentInstall: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onDownloadDirectory: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var showCustomColor by remember { mutableStateOf(false) }
+    var showRootConfirm by remember { mutableStateOf(false) }
+    var checkingRoot by remember { mutableStateOf(false) }
     SelectionScreen(stringResource(R.string.s166), onBack) {
         item { SectionHeader(stringResource(R.string.s341)) }
         item { ThemeSelector(settings.darkMode, setMode) }
@@ -6721,6 +6862,33 @@ private fun GeneralSettingsScreen(
         }
         item { SectionHeader(stringResource(R.string.s_performance)) }
         item { SwitchRow(stringResource(R.string.s184), stringResource(R.string.s343), settings.hardwareAcceleration, setHardwareAcceleration, leading = Icons.Rounded.Speed) }
+        item { SectionHeader(stringResource(R.string.root_install_section)) }
+        item {
+            SwitchRow(
+                title = stringResource(R.string.root_install_title),
+                subtitle = stringResource(R.string.root_install_desc),
+                checked = settings.rootSilentInstall,
+                // 开启前先验一次 root：没有 root 权限这个开关没有意义，
+                // 直接拦下来，不写进设置。真正的开启动作在二次确认面板里完成。
+                onCheckedChange = { want ->
+                    if (!want) {
+                        setRootSilentInstall(false)
+                    } else if (!checkingRoot) {
+                        checkingRoot = true
+                        scope.launch {
+                            val hasRoot = withContext(Dispatchers.IO) { RootInstaller.hasRoot() }
+                            checkingRoot = false
+                            if (hasRoot) {
+                                showRootConfirm = true
+                            } else {
+                                Toast.makeText(context, context.getString(R.string.root_install_no_root), Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                },
+                leading = Icons.Rounded.AdminPanelSettings
+            )
+        }
         item { SectionHeader(stringResource(R.string.s344)) }
         item { SettingsNavCard(stringResource(R.string.s117), stringResource(R.string.s345), Icons.Default.Download, onDownloads, colorIndex = 0) }
         item { SettingsNavCard(stringResource(R.string.s194), downloadDirectoryLabel(context, settings), Icons.Rounded.Folder, onDownloadDirectory, colorIndex = 1) }
@@ -6736,6 +6904,114 @@ private fun GeneralSettingsScreen(
             },
             onDismiss = { showCustomColor = false }
         )
+    }
+
+    if (showRootConfirm) {
+        RootInstallConfirmSheet(
+            onConfirm = {
+                setRootSilentInstall(true)
+                showRootConfirm = false
+            },
+            onDismiss = { showRootConfirm = false }
+        )
+    }
+}
+
+/**
+ * Root 静默安装的二次确认。
+ *
+ * 右侧按钮做成 10 秒倒计时且不可点：这类高风险开关不该被顺手点掉，
+ * 倒计时结束才亮起，用户有时间把提示读完。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RootInstallConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var remaining by remember { mutableIntStateOf(10) }
+    val animateDismiss: () -> Unit = {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (remaining > 0) {
+            delay(1000)
+            remaining -= 1
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(44.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.WarningAmber,
+                            null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(14.dp))
+                Text(
+                    stringResource(R.string.root_install_warning_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+            ) {
+                Text(
+                    stringResource(R.string.root_install_warning_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()).padding(14.dp)
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(onClick = animateDismiss, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.root_install_cancel))
+                }
+                Button(
+                    onClick = {
+                        if (remaining == 0) {
+                            onConfirm()
+                            animateDismiss()
+                        }
+                    },
+                    enabled = remaining == 0,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (remaining > 0) remaining.toString()
+                        else stringResource(R.string.root_install_enable)
+                    )
+                }
+            }
+        }
     }
 }
 
