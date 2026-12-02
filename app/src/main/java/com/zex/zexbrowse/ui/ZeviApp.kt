@@ -2511,14 +2511,29 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     var privateAccessFailures by remember { mutableStateOf<Set<String>>(emptySet()) }
     var installingSlug by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<PendingExtensionInstall?>(null) }
+    var latestRefresh by remember { mutableStateOf(0L) }
+    val changedSinceRefresh = remember { mutableSetOf<String>() }
 
     DisposableEffect(Unit) {
         onDispose { pending?.file?.delete() }
     }
 
     val refresh: () -> Unit = {
+        val request = ++latestRefresh
+        changedSinceRefresh.clear()
         viewModel.loadInstalledExtensions { result ->
-            result.onSuccess { installed = it }
+            // Installs and uninstalls start a new refresh, superseding older snapshots.
+            if (request != latestRefresh) return@loadInstalledExtensions
+            result.onSuccess { refreshed ->
+                // Keep local changes that completed after this list request began.
+                val merged = refreshed.associateByTo(linkedMapOf()) { it.id }
+                val currentById = installed.associateBy { it.id }
+                for (id in changedSinceRefresh) {
+                    val current = currentById[id]
+                    if (current == null) merged.remove(id) else merged[id] = current
+                }
+                installed = merged.values.toList()
+            }
             listFailed = result.isFailure
             loading = false
         }
@@ -2603,6 +2618,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
+                                    changedSinceRefresh.add(updated.id)
                                     installed = installed.map { if (it.id == updated.id) updated else it }
                                 } else {
                                     Toast.makeText(context, context.getString(R.string.extensions_toggle_failed), Toast.LENGTH_SHORT).show()
