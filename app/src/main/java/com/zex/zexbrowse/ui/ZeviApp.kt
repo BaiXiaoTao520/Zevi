@@ -3039,6 +3039,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> U
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
                         badge = extensionActions[ext.id]?.badgeText?.takeIf { it.isNotBlank() },
+                        onOpen = { viewModel.clickExtensionAction(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
@@ -3170,6 +3171,7 @@ private fun InstalledExtensionRow(
     enabled: Boolean,
     iconUrl: String?,
     badge: String?,
+    onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -3207,7 +3209,14 @@ private fun InstalledExtensionRow(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
+            // 点名称区域打开扩展自己的面板：扩展按钮不再占用工具箱，
+            // 入口收敛到管理页，装再多也不会把工具箱挤爆
+            Column(
+                Modifier.weight(1f)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(onClick = onOpen)
+                    .padding(vertical = 2.dp)
+            ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         name,
@@ -5128,8 +5137,6 @@ private fun BrowserToolboxSheet(
     onDownloads: () -> Unit,
     onExtensions: () -> Unit,
     onSettings: () -> Unit,
-    extensionActions: List<Pair<String, WebExtension.Action>>,
-    onExtensionAction: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -5172,17 +5179,6 @@ private fun BrowserToolboxSheet(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                // 扩展工具栏按钮：GeckoView 把 browserAction 状态推给应用，
-                // 这里渲染成卡片，点击调 action.click() 才算真正接上扩展
-                extensionActions.forEach { (id, action) ->
-                    ToolboxCard(
-                        label = action.title?.takeIf { it.isNotBlank() } ?: id,
-                        icon = Icons.Rounded.Extension,
-                        modifier = Modifier.weight(1f),
-                        badge = action.badgeText?.takeIf { it.isNotBlank() },
-                        onClick = { run { onExtensionAction(id) } }
-                    )
-                }
                 ToolboxCard(stringResource(R.string.s113), Icons.Default.Add, Modifier.weight(1f)) { run(onNewTab) }
                 ToolboxCard(stringResource(R.string.s114), Icons.Default.Tab, Modifier.weight(1f), badge = tabCount.toString()) { run(onTabs) }
                 ToolboxCard(stringResource(R.string.s116), Icons.Default.Computer, Modifier.weight(1f), badge = if (desktopMode) "✓" else null) { run(onToggleDesktop) }
@@ -5384,11 +5380,7 @@ private fun BrowserScreen(
     var showToolbox by remember { mutableStateOf(false) }
     // 工具箱里的「扩展管理」：先收起工具箱，再单独弹出已安装扩展列表
     var showExtensionSheet by remember { mutableStateOf(false) }
-    // 已安装扩展的工具栏动作；enabled == false 的（pageAction 未 show）不显示
-    val extensionActions by viewModel.extensionActions.collectAsState()
-    val visibleExtensionActions = remember(extensionActions) {
-        extensionActions.filterValues { it.enabled != false }.toList()
-    }
+    // 扩展按钮只出现在扩展管理页，工具箱保持固定几格，避免装多了把面板挤爆
     val riskySiteWarnings by viewModel.riskySiteWarnings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -5827,8 +5819,6 @@ private fun BrowserScreen(
             onDownloads = onDownloads,
             onExtensions = { showExtensionSheet = true },
             onSettings = onSettings,
-            extensionActions = visibleExtensionActions,
-            onExtensionAction = { id -> viewModel.clickExtensionAction(id) },
             onDismiss = { showToolbox = false }
         )
     }
