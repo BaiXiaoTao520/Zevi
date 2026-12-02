@@ -40,6 +40,8 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import org.mozilla.geckoview.StorageController
@@ -1449,6 +1451,53 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val result = downloadScheduler.clearInactiveFiles()
             withContext(Dispatchers.Main) { onComplete(result) }
         }
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    // 扩展管理
+    //
+    // 走 GeckoView 的 WebExtensionController：安装/卸载/启停都由它执行，
+    // 安装源是 addons.mozilla.org 的 latest.xpi，Gecko 自己校验签名。
+    // 内置扩展（强制暗色、广告隐藏、假冒站点拦截）不在这里展示，避免被误删。
+    // ────────────────────────────────────────────────────────────────
+    private val builtInExtensionIds = setOf(
+        "zex-dark@zexbrowse",
+        "zex-adblock@zexbrowse",
+        "zex-compliance@zexbrowse"
+    )
+
+    /** 列出用户安装的扩展（不含内置扩展） */
+    fun loadInstalledExtensions(onResult: (List<WebExtension>) -> Unit) {
+        runCatching {
+            runtime.webExtensionController.list().accept({ list ->
+                onResult(list.filterNot { it.id in builtInExtensionIds })
+            }, { onResult(emptyList()) })
+        }.onFailure { onResult(emptyList()) }
+    }
+
+    /** 从 AMO 地址安装扩展；成功与否都通过回调报告 */
+    fun installExtension(url: String, onResult: (Boolean) -> Unit) {
+        runCatching {
+            runtime.webExtensionController.install(url).accept({ onResult(true) }, { onResult(false) })
+        }.onFailure { onResult(false) }
+    }
+
+    fun uninstallExtension(extension: WebExtension, onResult: (Boolean) -> Unit) {
+        runCatching {
+            runtime.webExtensionController.uninstall(extension).accept({ onResult(true) }, { onResult(false) })
+        }.onFailure { onResult(false) }
+    }
+
+    fun setExtensionEnabled(extension: WebExtension, enabled: Boolean, onResult: (Boolean) -> Unit) {
+        runCatching {
+            val controller = runtime.webExtensionController
+            val result = if (enabled) {
+                controller.enable(extension, WebExtensionController.EnableSource.APP)
+            } else {
+                controller.disable(extension, WebExtensionController.EnableSource.APP)
+            }
+            result.accept({ onResult(true) }, { onResult(false) })
+        }.onFailure { onResult(false) }
     }
 
     fun clearBrowserData(cookies: Boolean = true, cache: Boolean = true, history: Boolean = true, onComplete: (Boolean) -> Unit = {}) {
