@@ -235,8 +235,11 @@ class UpdateChecker(
             notes = json.optString("body"),
             // 部分 release 未上传 assets：正式版回退到 releases/latest 的固定路径；
             // 预发布没有稳定的 latest 路径，留空让面板改用 releases/tag 页面
+            // 资产名固定为 app-release.apk，所以拿不到 assets 列表时也能拼出直链：
+            // 正式版走 latest（永远指向最新正式版），预发布走对应版本号
             downloadUrl = direct.ifBlank {
-                if (prerelease) "" else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+                if (prerelease) "https://github.com/BaiXiaoTao520/Zevi/releases/download/v$tag/app-release.apk"
+                else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
             }
         )
     }
@@ -281,7 +284,12 @@ class UpdateChecker(
             version = version,
             notes = atomTextToPlain(content),
             // 预发布没有 releases/latest 这条稳定路径，留空由面板回退到 tag 页面
-            downloadUrl = if (prerelease) "" else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+            // Atom 不带 assets，但资产名是固定的，可以按版本号拼出直链
+            downloadUrl = if (prerelease) {
+                "https://github.com/BaiXiaoTao520/Zevi/releases/download/v$version/app-release.apk"
+            } else {
+                "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+            }
         )
     }
 
