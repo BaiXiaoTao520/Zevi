@@ -2831,53 +2831,66 @@ private fun ExtensionInstallSheet(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            // 中间内容独立滚动：风险说明较长时能完整读到，
+            // 底部的取消/安装按钮固定在面板底部，不会被文字挤出屏幕
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(pending.extension.name, style = MaterialTheme.typography.titleSmall)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(pending.extension.name, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            stringResource(R.string.extensions_source, "addons.mozilla.org"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            stringResource(R.string.extensions_size, formatBytes(context, pending.sizeBytes)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                // 可选设置：默认关闭，勾选后才允许扩展在隐私标签页里运行
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = allowPrivate, role = Role.Checkbox, onValueChange = { allowPrivate = it })
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = allowPrivate, onCheckedChange = null)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.extensions_allow_private),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            stringResource(R.string.extensions_allow_private_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                ) {
                     Text(
-                        stringResource(R.string.extensions_source, "addons.mozilla.org"),
+                        stringResource(R.string.extensions_risk),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        stringResource(R.string.extensions_size, formatBytes(context, pending.sizeBytes)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        modifier = Modifier.fillMaxWidth().padding(14.dp)
                     )
                 }
-            }
-            // 可选设置：默认关闭，勾选后才允许扩展在隐私标签页里运行
-            Row(
-                Modifier.fillMaxWidth()
-                    .toggleable(value = allowPrivate, role = Role.Checkbox, onValueChange = { allowPrivate = it })
-                    .padding(vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Checkbox(checked = allowPrivate, onCheckedChange = null)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.extensions_allow_private), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        stringResource(R.string.extensions_allow_private_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
-            ) {
-                Text(
-                    stringResource(R.string.extensions_risk),
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.fillMaxWidth().padding(14.dp)
-                )
             }
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp),
