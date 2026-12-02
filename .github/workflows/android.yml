@@ -287,11 +287,13 @@ jobs:
 
       - name: 重命名产物
         run: |
-          NAME="Zevi-${{ steps.version.outputs.name }}-${{ steps.version.outputs.code }}-${{ steps.version.outputs.short }}"
+          # 资产名固定成 app-release.apk：客户端可以按
+          # releases/download/v<版本>/app-release.apk 直接拼出直链，
+          # 不用先去翻 Release 页面手动点下载。
           mkdir -p "$RUNNER_TEMP/out"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/$NAME.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/app-release.apk"
           cd "$RUNNER_TEMP/out"
-          sha256sum -- "$NAME.apk" > SHA256SUMS.txt
+          sha256sum -- app-release.apk > SHA256SUMS.txt
 
       - name: 清理全部旧 Pre-release
         env:

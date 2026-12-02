@@ -144,7 +144,7 @@ class UpdateChecker(
             notes = notes,
             // 应用内下载只用 GitHub assets 直链：它是永久地址。
             // Mirror酱 与枫源都要求经网页完成验证，不能当作应用内下载地址。
-            // 因此拿不到 GitHub 直链时留空，弹窗会把「下载」置灰，引导用户走浏览器通道。
+            // 预发布可用 release 页面作为回退；更新面板在浏览器中打开该地址。
             downloadUrl = github?.takeIf { sameVersion(it.version, best.version) }?.downloadUrl.orEmpty(),
             // 枫源已同步同一个版本号时给出验证页路径，版本对不上就不展示该入口
             fyhubPath = fyhub?.takeIf { sameVersion(it.version, best.version) }?.downloadPath.orEmpty()
@@ -221,22 +221,25 @@ class UpdateChecker(
 
     /** 把一条 GitHub release JSON 转成 [ReleaseInfo] */
     private fun parseGithubRelease(json: JSONObject): ReleaseInfo {
-        val tag = json.optString("tag_name").removePrefix("v")
+        val releaseTag = json.optString("tag_name")
+        val tag = releaseTag.removePrefix("v")
+        val prerelease = json.optBoolean("prerelease", false) || isPrereleaseVersion(tag)
         val assets = json.optJSONArray("assets")
         val apkAsset = assets?.let { array ->
             (0 until array.length())
                 .map { array.getJSONObject(it) }
-                .firstOrNull { it.optString("name").endsWith(".apk", ignoreCase = true) }
+                .firstOrNull {
+                    val name = it.optString("name")
+                    if (prerelease) name == "app-release.apk" else name.endsWith(".apk", ignoreCase = true)
+                }
         }
         val direct = apkAsset?.optString("browser_download_url").orEmpty()
-        val prerelease = json.optBoolean("prerelease", false) || isPrereleaseVersion(tag)
         return ReleaseInfo(
             version = tag,
             notes = json.optString("body"),
-            // 部分 release 未上传 assets：正式版回退到 releases/latest 的固定路径；
-            // 预发布没有稳定的 latest 路径，留空让面板改用 releases/tag 页面
             downloadUrl = direct.ifBlank {
-                if (prerelease) "" else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+                if (prerelease) json.optString("html_url").ifBlank { githubReleasePage(releaseTag) }
+                else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
             }
         )
     }
@@ -245,7 +248,7 @@ class UpdateChecker(
      * 通道二：官方 Releases Atom 订阅源。
      *
      * 不经过 api.github.com，因此不受未认证 API 的频控；但不提供 assets 下载直链，
-     * 版本与说明可用。下载地址回退到 releases/latest 的固定路径。
+     * 正式版回退到 latest 的固定路径；预发布回退到对应的 release 页面。
      */
     private suspend fun githubLatestViaAtom(includePrerelease: Boolean): ReleaseInfo? = withContext(Dispatchers.IO) {
         runCatching {
@@ -280,10 +283,17 @@ class UpdateChecker(
         return ReleaseInfo(
             version = version,
             notes = atomTextToPlain(content),
-            // 预发布没有 releases/latest 这条稳定路径，留空由面板回退到 tag 页面
-            downloadUrl = if (prerelease) "" else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+            // Atom does not list assets. The API can provide a confirmed APK URL for the same release.
+            downloadUrl = if (prerelease) {
+                Regex("""<link\b[^>]*\bhref="(https://github\.com/BaiXiaoTao520/Zevi/releases/tag/[^"]+)"""", RegexOption.IGNORE_CASE)
+                    .find(entry)?.groupValues?.get(1) ?: githubReleasePage(title)
+            } else {
+                "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+            }
         )
     }
+
+    private fun githubReleasePage(tag: String) = "https://github.com/BaiXiaoTao520/Zevi/releases/tag/$tag"
 
     /**
      * 把 Atom 的正文还原成纯文本。
