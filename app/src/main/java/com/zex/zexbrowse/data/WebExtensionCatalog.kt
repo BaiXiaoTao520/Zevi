@@ -6,6 +6,8 @@
 
 package com.zex.zexbrowse.data
 
+import android.content.Context
+import android.net.Uri
 import androidx.annotation.StringRes
 import com.zex.zexbrowse.R
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +91,22 @@ suspend fun downloadExtensionPackage(file: File, url: String): File? = withConte
             file.outputStream().use { output -> body.byteStream().copyTo(output) }
             file
         }
+    }.getOrNull()
+    if (completed == null) file.delete()
+    completed
+}
+
+/**
+ * 把用户从文件选择器挑中的扩展包复制到缓存。
+ *
+ * 系统返回的是 content:// 授权 URI，无法直接交给 Gecko 安装，
+ * 先落到应用缓存里再走统一的安装流程。
+ */
+suspend fun copyExtensionPackage(file: File, context: Context, uri: Uri): File? = withContext(Dispatchers.IO) {
+    val completed = runCatching {
+        val input = context.contentResolver.openInputStream(uri) ?: return@runCatching null
+        input.use { source -> file.outputStream().use { target -> source.copyTo(target) } }
+        file.takeIf { it.length() > 0 }
     }.getOrNull()
     if (completed == null) file.delete()
     completed

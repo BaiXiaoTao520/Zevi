@@ -855,6 +855,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 // 很多站点的下载地址先 302 到验证/登录页，按后缀提前拒绝会让验证页根本加载不出来。
                 val uri = request.uri
 
+                // addons.mozilla.org 的「添加到 Firefox」最终会导航到一个 .xpi 地址。
+                // 这里拦下来直接交给扩展控制器安装，而不是让 Gecko 当成普通下载，
+                // 否则用户点完只会得到一个文件，还得自己找地方装。
+                if ((uri.startsWith("https://") || uri.startsWith("http://")) &&
+                    Uri.parse(uri).path?.endsWith(".xpi", ignoreCase = true) == true
+                ) {
+                    // 交给界面下载并弹确认面板：直接静默安装的话，
+                    // 用户看不到来源与体积，也没有取消的机会
+                    onExtensionInstallRequest(uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+
                 // 国内搜索引擎：先拦下来做隐私确认，用户确认后才放行。
                 // 覆盖点链接、重定向、脚本跳转等不走地址栏的路径。
                 // 已确认过该主机的，后续导航（翻页、动态跳转）一律直接放行。
@@ -1489,6 +1501,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         expectedId: String,
         allowPrivate: Boolean,
         onResult: (WebExtension?) -> Unit
+    ) = installExtensionPackage(file, expectedId, allowPrivate, onResult)
+
+    /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
+    var onExtensionInstallRequest: (String) -> Unit = {}
+
+    /** Takes ownership of a confirmed web or picker package whose extension ID is unknown. */
+    fun installExtensionFromUrl(file: File, allowPrivate: Boolean, onResult: (WebExtension?) -> Unit) =
+        installExtensionPackage(file, null, allowPrivate, onResult)
+
+    private fun installExtensionPackage(
+        file: File,
+        expectedId: String?,
+        allowPrivate: Boolean,
+        onResult: (WebExtension?) -> Unit
     ) {
         val controller = runtime.webExtensionController
         if (controller.promptDelegate != null) {
@@ -1500,29 +1526,43 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // Gecko supplies the install source URI in the prompt. Consent applies to this package once.
         val installUri = Uri.fromFile(file).toString()
         var approved = false
+        val delegate = object : WebExtensionController.PromptDelegate {
+            override fun onInstallPromptRequest(
+                extension: WebExtension,
+                permissions: Array<String>,
+                origins: Array<String>,
+                dataCollectionPermissions: Array<String>
+            ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                val allow = !approved && extension.location == installUri &&
+                    (expectedId == null || extension.id == expectedId)
+                if (allow) approved = true
+                return GeckoResult.fromValue(
+                    WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
+                )
+            }
+        }
+        var finished = false
         fun finish(extension: WebExtension?) {
-            controller.setPromptDelegate(null)
+            if (finished) return
+            finished = true
+            if (controller.promptDelegate === delegate) controller.setPromptDelegate(null)
             file.delete()
             onResult(extension)
         }
 
         runCatching {
-            controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
-                override fun onInstallPromptRequest(
-                    extension: WebExtension,
-                    permissions: Array<String>,
-                    origins: Array<String>,
-                    dataCollectionPermissions: Array<String>
-                ): GeckoResult<WebExtension.PermissionPromptResponse> {
-                    val allow = !approved && extension.id == expectedId && extension.location == installUri
-                    if (allow) approved = true
-                    return GeckoResult.fromValue(
-                        WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
-                    )
-                }
-            })
+            controller.setPromptDelegate(delegate)
             controller.install(installUri).accept({ finish(it) }, { finish(null) })
         }.onFailure { finish(null) }
+    }
+
+    /** 按 id 找已安装扩展：详情页只持有 id，避免把 Gecko 对象存进界面状态 */
+    fun findExtension(id: String, onResult: (WebExtension?) -> Unit) {
+        runCatching {
+            runtime.webExtensionController.list().accept({ list ->
+                onResult(list?.firstOrNull { it.id == id })
+            }, { onResult(null) })
+        }.onFailure { onResult(null) }
     }
 
     /**
