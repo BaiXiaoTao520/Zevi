@@ -648,78 +648,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 handler(link, element.linkText?.takeIf { it.isNotBlank() } ?: element.title, incognito)
             }
         })
-        session.setPromptDelegate(object : GeckoSession.PromptDelegate {
-            // 网页触发文件选择（如上传图片/视频）时，交由界面层拉起系统文件选择器，选择完成后回传给网页。
-            override fun onFilePrompt(
-                session: GeckoSession,
-                prompt: GeckoSession.PromptDelegate.FilePrompt
-            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
-                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                val handler = filePickerHandler
-                if (handler == null) {
-                    result.complete(prompt.dismiss())
-                    return result
-                }
-                handler(prompt.mimeTypes, prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) { uris ->
-                    if (uris == null || uris.isEmpty()) result.complete(prompt.dismiss())
-                    else result.complete(prompt.confirm(getApplication<Application>(), uris))
-                }
-                return result
-            }
-
-            /**
-             * 网页选择框：<select> 下拉、单选、复选框组。
-             *
-             * 不实现这个方法时，Gecko 的请求会被静默丢弃——表现就是「点下拉框没反应」。
-             * 分隔线与禁用项不参与选择，但要保留它们到真实 Choice 的映射，
-             * 否则回传的选项会错位。
-             */
-            override fun onChoicePrompt(
-                session: GeckoSession,
-                prompt: GeckoSession.PromptDelegate.ChoicePrompt
-            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
-                val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-                val handler = choicePromptHandler
-                if (handler == null) {
-                    result.complete(prompt.dismiss())
-                    return result
-                }
-                val labels = mutableListOf<String>()
-                val real = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
-                prompt.choices.forEach choiceLoop@{ choice ->
-                    if (choice.separator || choice.disabled) return@choiceLoop
-                    val group = choice.items
-                    if (group == null) {
-                        labels += choice.label
-                        real += choice
-                    } else {
-                        // <optgroup>：分组名本身不可选，把子项平铺进列表。
-                        // 不展开的话，分组名会变成一个假选项，组里的真实选项反而看不到。
-                        group.forEach childLoop@{ child ->
-                            if (child.separator || child.disabled) return@childLoop
-                            labels += child.label
-                            real += child
-                        }
-                    }
-                }
-                val multiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
-                // 选中状态挂在每个 Choice 上，不是 prompt 上的下标
-                val selected = real.indices.filter { real[it].selected }.toSet()
-                handler(ChoicePromptData(labels, selected, multiple)) { picked ->
-                    if (picked == null) {
-                        result.complete(prompt.dismiss())
-                        return@handler
-                    }
-                    val chosen = picked.filter { it in real.indices }.sorted().map { real[it] }
-                    when {
-                        chosen.isEmpty() && (!multiple || picked.isNotEmpty()) -> result.complete(prompt.dismiss())
-                        multiple -> result.complete(prompt.confirm(chosen.toTypedArray()))
-                        else -> result.complete(prompt.confirm(chosen.first()))
-                    }
-                }
-                return result
-            }
-
+        val documentPrompts = documentPromptDelegate({ filePickerHandler }, { choicePromptHandler })
+        session.setPromptDelegate(object : GeckoSession.PromptDelegate by documentPrompts {
             /** alert()：纯提示，只能确认或关闭 */
             override fun onAlertPrompt(
                 session: GeckoSession,
@@ -1552,6 +1482,82 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val defaultActions = mutableMapOf<String, CachedAction>()
     private val sessionActions = mutableMapOf<GeckoSession, MutableMap<String, CachedAction>>()
 
+    private fun documentPromptDelegate(
+        fileHandler: () -> ((Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit)?,
+        choiceHandler: () -> ((ChoicePromptData, (Set<Int>?) -> Unit) -> Unit)?
+    ): GeckoSession.PromptDelegate = object : GeckoSession.PromptDelegate {
+        // 网页触发文件选择（如上传图片/视频）时，交由界面层拉起系统文件选择器，选择完成后回传给网页。
+        override fun onFilePrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.FilePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            val handler = fileHandler()
+            if (handler == null) {
+                result.complete(prompt.dismiss())
+                return result
+            }
+            handler(prompt.mimeTypes, prompt.type == GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE) { uris ->
+                if (uris == null || uris.isEmpty()) result.complete(prompt.dismiss())
+                else result.complete(prompt.confirm(getApplication<Application>(), uris))
+            }
+            return result
+        }
+
+        /**
+         * 网页选择框：<select> 下拉、单选、复选框组。
+         *
+         * 不实现这个方法时，Gecko 的请求会被静默丢弃——表现就是「点下拉框没反应」。
+         * 分隔线与禁用项不参与选择，但要保留它们到真实 Choice 的映射，
+         * 否则回传的选项会错位。
+         */
+        override fun onChoicePrompt(
+            session: GeckoSession,
+            prompt: GeckoSession.PromptDelegate.ChoicePrompt
+        ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
+            val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
+            val handler = choiceHandler()
+            if (handler == null) {
+                result.complete(prompt.dismiss())
+                return result
+            }
+            val labels = mutableListOf<String>()
+            val real = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
+            prompt.choices.forEach choiceLoop@{ choice ->
+                if (choice.separator || choice.disabled) return@choiceLoop
+                val group = choice.items
+                if (group == null) {
+                    labels += choice.label
+                    real += choice
+                } else {
+                    // <optgroup>：分组名本身不可选，把子项平铺进列表。
+                    // 不展开的话，分组名会变成一个假选项，组里的真实选项反而看不到。
+                    group.forEach childLoop@{ child ->
+                        if (child.separator || child.disabled) return@childLoop
+                        labels += child.label
+                        real += child
+                    }
+                }
+            }
+            val multiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
+            // 选中状态挂在每个 Choice 上，不是 prompt 上的下标
+            val selected = real.indices.filter { real[it].selected }.toSet()
+            handler(ChoicePromptData(labels, selected, multiple)) { picked ->
+                if (picked == null) {
+                    result.complete(prompt.dismiss())
+                    return@handler
+                }
+                val chosen = picked.filter { it in real.indices }.sorted().map { real[it] }
+                when {
+                    chosen.isEmpty() && (!multiple || picked.isNotEmpty()) -> result.complete(prompt.dismiss())
+                    multiple -> result.complete(prompt.confirm(chosen.toTypedArray()))
+                    else -> result.complete(prompt.confirm(chosen.first()))
+                }
+            }
+            return result
+        }
+    }
+
     /**
      * 扩展专属浏览页的会话。
      *
@@ -1561,19 +1567,36 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _extensionPageSession = MutableStateFlow<GeckoSession?>(null)
     val extensionPageSession = _extensionPageSession.asStateFlow()
 
+    var extensionPageFilePickerHandler: ((Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit)? = null
+    var extensionPageChoicePromptHandler: ((ChoicePromptData, (Set<Int>?) -> Unit) -> Unit)? = null
+    private var pendingExtensionPageUrl: String? = null
+
     fun openExtensionPage(url: String) {
         closeExtensionPage()
         runCatching {
             val session = GeckoSession(GeckoSessionSettings.Builder().build())
+            session.setPromptDelegate(documentPromptDelegate(
+                { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
+                { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
+            ))
             session.open(runtime)
-            session.loadUri(url)
+            pendingExtensionPageUrl = url
             _extensionPageSession.value = session
         }
     }
 
+    fun onExtensionPageAttached(session: GeckoSession) {
+        if (_extensionPageSession.value !== session) return
+        val url = pendingExtensionPageUrl ?: return
+        pendingExtensionPageUrl = null
+        runCatching { session.loadUri(url) }
+    }
+
     fun closeExtensionPage() {
-        _extensionPageSession.value?.let { runCatching { it.close() } }
+        val session = _extensionPageSession.value
+        pendingExtensionPageUrl = null
         _extensionPageSession.value = null
+        session?.let { runCatching { it.close() } }
     }
 
     private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
@@ -1922,6 +1945,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
+        closeExtensionPage()
         dismissExtensionPopup()
         actionExtensions.keys.toList().forEach(::removeExtensionActions)
         // 释放媒体资源（前台服务 / 音频焦点），避免应用退出后残留常驻通知或占着焦点
