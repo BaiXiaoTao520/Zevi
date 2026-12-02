@@ -3096,9 +3096,8 @@ private fun ExtensionsScreen(
 
     val installedIds = installed.map { it.id }.toSet()
 
-    // 扩展动作（browserAction）里的徽标数字：工具箱按钮上有，
-    // 管理页这里也显示一份，两个入口看到的状态保持一致
-    val extensionActions by viewModel.extensionActions.collectAsState()
+    // 徽标数字只在工具箱的底部面板里展示，页面版保持干净的列表
+
 
     // 从系统文件选择器挑一个 .xpi 安装。
     // 不限定 MIME：部分文件管理器把 .xpi 报成 application/octet-stream，限定类型反而选不到。
@@ -3241,7 +3240,6 @@ private fun ExtensionsScreen(
                         iconUrl = recommendedExtensions
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
-                        badge = extensionActions[ext.id]?.badgeText?.takeIf { it.isNotBlank() },
                         onOpen = { onExtensionDetail(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
@@ -3373,7 +3371,6 @@ private fun InstalledExtensionRow(
     version: String,
     enabled: Boolean,
     iconUrl: String?,
-    badge: String?,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
@@ -3420,27 +3417,12 @@ private fun InstalledExtensionRow(
                     .clickable(onClick = onOpen)
                     .padding(vertical = 2.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (badge != null) {
-                        Spacer(Modifier.width(6.dp))
-                        // 红点数字：与扩展自己在工具栏上的徽标一致
-                        Surface(color = MaterialTheme.colorScheme.error, shape = CircleShape) {
-                            Text(
-                                badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onError,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (version.isNotBlank()) {
                     Text(
                         version,
