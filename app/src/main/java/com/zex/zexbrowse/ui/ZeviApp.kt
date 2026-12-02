@@ -99,6 +99,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.MoreVert
@@ -125,6 +126,7 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.ContactSupport
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -162,8 +164,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -2070,7 +2070,7 @@ private fun GlassSurface(modifier: Modifier = Modifier, tint: Color? = null, con
  * @param onSettings 进入设置页
  */
 @Composable
-private fun HomeHeader(tabCount: Int, onTabs: () -> Unit, onHistory: () -> Unit, onSettings: () -> Unit) {
+private fun HomeHeader(onMenu: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -2085,19 +2085,144 @@ private fun HomeHeader(tabCount: Int, onTabs: () -> Unit, onHistory: () -> Unit,
             Spacer(Modifier.height(2.dp))
             ClockText()
         }
-        // 标签管理：与浏览器页底部工具栏的标签按钮同源（Tab 图标 + 数量徽标），
-        // 让用户不用先进网页就能看到/管理已开的标签
-        IconButton(onClick = onTabs) {
-            if (tabCount > 0) {
-                BadgedBox(badge = { Badge { Text(tabCount.toString()) } }) {
-                    Icon(Icons.Default.Tab, stringResource(R.string.s114), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                Icon(Icons.Default.Tab, stringResource(R.string.s114), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        // 顶栏只留一个竖三点：标签、历史、扩展、设置统一收进菜单，
+        // 右侧不再挤四个图标，首页看起来更干净
+        IconButton(onClick = onMenu) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.home_menu_title), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        IconButton(onClick = onHistory) { Icon(Icons.Default.History, stringResource(R.string.s058), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, stringResource(R.string.s059), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/**
+ * 首页右上角竖三点的菜单面板。
+ *
+ * 用卡片行而不是纯文字列表：和设置页的入口卡片保持一致，
+ * 后续加更多入口时也不会变成一列干巴巴的文本。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeMenuSheet(
+    onExtensions: () -> Unit,
+    onTabs: () -> Unit,
+    tabCount: Int,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val run: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            sheetState.hide()
+            onDismiss()
+            action()
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HomeMenuRow(
+                icon = Icons.Rounded.Extension,
+                title = stringResource(R.string.home_menu_extensions),
+                subtitle = stringResource(R.string.home_menu_extensions_desc),
+                badge = "Beta",
+                onClick = { run(onExtensions) }
+            )
+            HomeMenuRow(
+                icon = Icons.Default.Tab,
+                title = stringResource(R.string.home_menu_tabs),
+                badge = tabCount.takeIf { it > 0 }?.toString(),
+                onClick = { run(onTabs) }
+            )
+            HomeMenuRow(
+                icon = Icons.Default.History,
+                title = stringResource(R.string.home_menu_history),
+                onClick = { run(onHistory) }
+            )
+            HomeMenuRow(
+                icon = Icons.Default.Settings,
+                title = stringResource(R.string.home_menu_settings),
+                onClick = { run(onSettings) }
+            )
+        }
+    }
+}
+
+/** 菜单行：卡片 + 图标块 + 标题（可选 Beta 徽标）+ 箭头 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeMenuRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String? = null,
+    badge: String? = null,
+    onClick: () -> Unit
+) {
+    Card(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(36.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.small
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(20.dp))
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    if (badge != null) {
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            shape = MaterialTheme.shapes.extraSmall
+                        ) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
+                if (subtitle != null) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Icon(
+                Icons.Default.KeyboardArrowRight,
+                null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
+            )
+        }
     }
 }
 
@@ -2136,6 +2261,8 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
     val bookmarks = remember(settings.quickSites) { decodeBookmarks(settings.quickSites) }
     var showQuickSiteDialog by remember { mutableStateOf(false) }
     var editingBookmark by remember { mutableStateOf<QuickSite?>(null) }
+    // 右上角竖三点的菜单面板
+    var showMenu by remember { mutableStateOf(false) }
 
     val focusManager = LocalFocusManager.current
     // 搜索框是否处于输入态：用于决定要不要在页面级别接管“点空白处”
@@ -2241,7 +2368,7 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            HomeHeader(tabCount = tabCount, onTabs = onTabs, onHistory = onHistory, onSettings = onSettings)
+            HomeHeader(onMenu = { showMenu = true })
 
             // 搜索框：毛玻璃卡片样式（半透明底 + 描边 + 聚焦发光环）。
             // 点击输入框之外的任意位置会先清掉焦点，光晕随之熄灭。
@@ -2324,6 +2451,25 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
                 editingBookmark = null
             },
             onDismiss = { editingBookmark = null }
+        )
+    }
+
+    if (showMenu) {
+        val menuContext = LocalContext.current
+        HomeMenuSheet(
+            onExtensions = {
+                // 扩展管理还在适配中：先给出明确反馈，不做成点了没反应的死入口
+                Toast.makeText(
+                    menuContext,
+                    menuContext.getString(R.string.home_menu_extensions_coming),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onTabs = onTabs,
+            tabCount = tabCount,
+            onHistory = onHistory,
+            onSettings = onSettings,
+            onDismiss = { showMenu = false }
         )
     }
 }
@@ -7017,26 +7163,27 @@ private fun RootInstallConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
-                    modifier = Modifier.size(44.dp),
+                    modifier = Modifier.size(36.dp),
                     color = MaterialTheme.colorScheme.errorContainer,
-                    shape = MaterialTheme.shapes.medium
+                    shape = MaterialTheme.shapes.small
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Rounded.WarningAmber,
                             null,
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column {
+                    // 标题用常规文字色：整块红字压迫感太强，风险感交给下面的红色说明块
                     Text(
                         stringResource(R.string.root_install_warning_title),
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(2.dp))
                     // 只有一行大标题太单薄，补一句引导，让用户先读说明再决定

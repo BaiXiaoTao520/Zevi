@@ -139,6 +139,26 @@ jobs:
           cd app/build/outputs/apk/release
           sha256sum app-release.apk > SHA256SUMS.txt
 
+      - name: 顺带清理旧 Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 正式发布时顺手把遗留的测试包清掉，避免 Releases 列表里新旧混在一起。
+          # 这一步失败不阻断发布：没有预发布、或删除权限临时不足都属于可接受情况，
+          # 正式版该发还是要发，所以全程只记录、不 exit 非零。
+          TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease) | .tagName' || true)
+          if [ -z "$TAGS" ]; then
+            echo "没有需要清理的 Pre-release"
+            exit 0
+          fi
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "删除旧 Pre-release：$tag"
+            gh release delete "$tag" --yes --cleanup-tag || echo "删除 $tag 失败，跳过"
+          done <<< "$TAGS"
+          echo "清理步骤结束"
+
       - name: 替换同版本 GitHub Release 与 SSH 签名标签
         env:
           GH_TOKEN: ${{ github.token }}
@@ -276,32 +296,45 @@ jobs:
       - name: 清理全部旧 Pre-release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: v${{ steps.version.outputs.name }}
+        shell: bash
         run: |
           # 每次发测试包前先清空所有旧的 Pre-release：
           # GitHub 不会自动替换同名发布，历史预发布堆着只会让 Releases 列表越来越乱，
           # 客户端按版本号取最高时也容易翻到过期的构建。
-          # 任何一条删除失败都直接让构建失败，避免出现「旧的还在、新的也发出去」的中间态。
-          set -eo pipefail
+          # 其他标签删除失败只记录；当前标签必须清除旧附件，以免发布时保留过期 APK。
           list_prerelease_tags() {
             gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
-              jq -r '.[][] | select(.prerelease) | .tag_name'
+              jq -r --arg tag "$RELEASE_TAG" '.[][] | select(.prerelease or .tag_name == $tag) | .tag_name'
           }
           TAGS=$(list_prerelease_tags)
-          if [ -n "$TAGS" ]; then
-            while IFS= read -r tag; do
-              [ -z "$tag" ] && continue
-              echo "删除旧 Pre-release：$tag"
-              gh release delete --yes --cleanup-tag -- "$tag"
-            done <<< "$TAGS"
-          else
+          if [ -z "$TAGS" ]; then
             echo "没有需要清理的 Pre-release"
+            exit 0
           fi
-          # 复核：仍有残留就失败，不带着旧发布继续往下走
-          REMAIN=$(list_prerelease_tags)
-          if [ -n "$REMAIN" ]; then
-            echo "错误：以下 Pre-release 未能删除：$REMAIN"
-            exit 1
-          fi
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "删除旧 Pre-release：$tag"
+            delete_flags=(--yes)
+            # 当前标签由后面的签名步骤替换，避免把标签删除失败误判成 Release 删除失败。
+            if [ "$tag" != "$RELEASE_TAG" ]; then
+              delete_flags+=(--cleanup-tag)
+            fi
+            if gh release delete "${delete_flags[@]}" -- "$tag"; then
+              continue
+            fi
+            if [ "$tag" != "$RELEASE_TAG" ]; then
+              echo "删除 $tag 失败，跳过"
+              continue
+            fi
+
+            echo "删除 $tag 失败，改为清除旧附件"
+            ASSETS=$(gh release view --json assets --jq '.assets[].name' -- "$tag")
+            while IFS= read -r asset; do
+              [ -z "$asset" ] && continue
+              gh release delete-asset --yes -- "$tag" "$asset"
+            done <<< "$ASSETS"
+          done <<< "$TAGS"
 
       - name: 配置 SSH 标签签名环境
         env:
