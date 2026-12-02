@@ -265,6 +265,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.window.Dialog
 import com.zex.zexbrowse.AppLocale
 import com.zex.zexbrowse.CrashReporter
 import com.zex.zexbrowse.PromotedNotification
@@ -1051,6 +1052,20 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val settings = storedSettings ?: return
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
+    val extensionPopup by browserViewModel.extensionPopup.collectAsState()
+    extensionPopup?.let { session ->
+        Dialog(onDismissRequest = browserViewModel::dismissExtensionPopup) {
+            key(session) {
+                Surface(shape = MaterialTheme.shapes.large) {
+                    AndroidView(
+                        factory = { GeckoView(it).apply { setSession(session) } },
+                        modifier = Modifier.fillMaxWidth().height(440.dp),
+                        onRelease = { it.releaseSession() }
+                    )
+                }
+            }
+        }
+    }
     browserViewModel.securityMode = settings.securityMode
     browserViewModel.syncSettings(settings)
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1831,6 +1846,7 @@ private fun PageContent(
         Page.EXTENSION_DETAIL -> ExtensionDetailScreen(
             viewModel = browserViewModel,
             extensionId = extensionDetailId,
+            onOpenBrowser = { navigate(Page.BROWSER) },
             onBack = goBack
         )
         Page.SETTINGS -> SettingsScreen(
@@ -2636,7 +2652,12 @@ private fun ExtensionQuickSheet(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExtensionDetailScreen(viewModel: BrowserViewModel, extensionId: String?, onBack: () -> Unit) {
+private fun ExtensionDetailScreen(
+    viewModel: BrowserViewModel,
+    extensionId: String?,
+    onOpenBrowser: () -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     var extension by remember { mutableStateOf<WebExtension?>(null) }
     var enabled by remember { mutableStateOf(true) }
@@ -2712,7 +2733,8 @@ private fun ExtensionDetailScreen(viewModel: BrowserViewModel, extensionId: Stri
                     TextButton(
                         onClick = {
                             if (!optionsUrl.isNullOrBlank()) {
-                                openInBrowser(context, optionsUrl)
+                                viewModel.newTab(initialUrl = optionsUrl)
+                                onOpenBrowser()
                             } else {
                                 Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
                             }
