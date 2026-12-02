@@ -1478,6 +1478,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         if (canPreviewTarget) {
                             PageContent(
                                 destination = backTarget,
+                                extensionDetailId = extensionDetailId,
+                                onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
@@ -1564,6 +1566,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         ) { destination ->
                             PageContent(
                                 destination = destination,
+                                extensionDetailId = extensionDetailId,
+                                onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
@@ -1720,6 +1724,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 @Composable
 private fun PageContent(
     destination: Page,
+    extensionDetailId: String?,
+    onExtensionDetailIdChange: (String) -> Unit,
     settings: BrowserSettings,
     searchHistory: List<String>,
     settingsStore: SettingsStore,
@@ -1791,7 +1797,7 @@ private fun PageContent(
             onDownloads = { navigate(Page.DOWNLOADS) },
             onExtensions = { navigate(Page.EXTENSIONS) },
             onExtensionDetail = { id ->
-                extensionDetailId = id
+                onExtensionDetailIdChange(id)
                 navigate(Page.EXTENSION_DETAIL)
             },
             onSettings = { navigate(Page.SETTINGS) },
@@ -2514,8 +2520,13 @@ private fun ExtensionQuickSheet(
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         viewModel.loadInstalledExtensions { result ->
-            list = result
-            loaded = true
+            result.fold(
+                onSuccess = { extensions ->
+                    list = extensions
+                    loaded = true
+                },
+                onFailure = { loaded = false }
+            )
         }
     }
     // 先收起再执行：这些动作都会切页面或开新标签
@@ -2534,7 +2545,7 @@ private fun ExtensionQuickSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
@@ -2662,8 +2673,8 @@ private fun ExtensionDetailScreen(viewModel: BrowserViewModel, extensionId: Stri
                 checked = enabled,
                 onCheckedChange = { want ->
                     extension?.let { ext ->
-                        viewModel.setExtensionEnabled(ext, want) { ok ->
-                            if (ok) enabled = want
+                        viewModel.setExtensionEnabled(ext, want) { updated ->
+                            if (updated != null) enabled = want
                             else Toast.makeText(context, context.getString(R.string.extensions_toggle_failed), Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -2834,23 +2845,31 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     // 从系统文件选择器挑一个 .xpi 安装。
     // 不限定 MIME：部分文件管理器把 .xpi 报成 application/octet-stream，限定类型反而选不到。
     val pickExtensionPackage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+        if (uri == null || installingSlug != null || pending != null) return@rememberLauncherForActivityResult
+        installingSlug = "" // Local packages have no catalog slug.
         scope.launch {
-            val file = copyExtensionPackage(context, uri)
-            if (file == null) {
-                Toast.makeText(context, context.getString(R.string.extensions_pick_failed), Toast.LENGTH_SHORT).show()
-            } else {
-                pending = PendingExtensionInstall(
-                    // 本地包拿不到 slug 与扩展 id，名称先用文件名兜底
-                    extension = CatalogExtension(
-                        slug = "",
-                        name = file.name.substringBeforeLast('.'),
-                        summaryRes = R.string.extensions_add_title,
-                        extensionId = ""
-                    ),
-                    file = file,
-                    sizeBytes = file.length()
-                )
+            var ownedFile: File? = null
+            try {
+                ownedFile = runCatching { File.createTempFile("ext_pick_", ".xpi", context.cacheDir) }.getOrNull()
+                val file = ownedFile?.let { copyExtensionPackage(it, context, uri) }
+                if (file == null) {
+                    Toast.makeText(context, context.getString(R.string.extensions_pick_failed), Toast.LENGTH_SHORT).show()
+                } else {
+                    pending = PendingExtensionInstall(
+                        extension = CatalogExtension(
+                            slug = "",
+                            name = file.name.substringBeforeLast('.'),
+                            summaryRes = R.string.extensions_add_title,
+                            extensionId = ""
+                        ),
+                        file = file,
+                        sizeBytes = file.length()
+                    )
+                    ownedFile = null
+                }
+            } finally {
+                ownedFile?.delete()
+                installingSlug = null
             }
         }
     }
@@ -2885,7 +2904,12 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             }
             item {
                 Card(
-                    onClick = { pickExtensionPackage.launch(arrayOf("*/*")) },
+                    enabled = installingSlug == null && pending == null,
+                    onClick = {
+                        if (installingSlug == null && pending == null) {
+                            pickExtensionPackage.launch(arrayOf("*/*"))
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.large,
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
@@ -5200,7 +5224,19 @@ private fun MenuRow(
 }
 
 @Composable
-private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings, settingsStore: SettingsStore, onTabs: (Boolean) -> Unit, onDownloads: () -> Unit, onSettings: () -> Unit, onIncognitoHome: () -> Unit, onAllTabsClosed: () -> Unit, onReturnHomeImmediately: () -> Unit) {
+private fun BrowserScreen(
+    viewModel: BrowserViewModel,
+    settings: BrowserSettings,
+    settingsStore: SettingsStore,
+    onTabs: (Boolean) -> Unit,
+    onDownloads: () -> Unit,
+    onExtensions: () -> Unit,
+    onExtensionDetail: (String) -> Unit,
+    onSettings: () -> Unit,
+    onIncognitoHome: () -> Unit,
+    onAllTabsClosed: () -> Unit,
+    onReturnHomeImmediately: () -> Unit
+) {
     val tabs by viewModel.tabs.collectAsState()
     val selectedId by viewModel.selectedId.collectAsState()
     val selectedTab = tabs.firstOrNull { it.id == selectedId }
@@ -5327,20 +5363,40 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
     // 网页里的扩展安装请求（addons.mozilla.org 的「添加到 Firefox」）：
     // 先下载扩展包拿到体积，再复用扩展管理页那套确认面板
     var pendingWebExtension by remember { mutableStateOf<PendingExtensionInstall?>(null) }
-    viewModel.onExtensionInstallRequest = { url ->
-        scope.launch {
-            val file = downloadExtensionPackage(context, url)
-            if (file == null) {
-                Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
-            } else {
-                val name = file.name.substringBeforeLast('.')
-                pendingWebExtension = PendingExtensionInstall(
-                    // 网页来源拿不到 slug 与扩展 id，名称先用包名兜底
-                    extension = CatalogExtension(slug = "", name = name, summaryRes = R.string.extensions_add_title, extensionId = ""),
-                    file = file,
-                    sizeBytes = file.length()
-                )
+    var webExtensionBusy by remember { mutableStateOf(false) }
+    DisposableEffect(viewModel) {
+        val handler: (String) -> Unit = { url ->
+            scope.launch {
+                if (webExtensionBusy || pendingWebExtension != null) return@launch
+                webExtensionBusy = true
+                var ownedFile: File? = null
+                try {
+                    ownedFile = runCatching { File.createTempFile("ext_web_", ".xpi", context.cacheDir) }.getOrNull()
+                    val file = ownedFile?.let { downloadExtensionPackage(it, url) }
+                    if (file == null) {
+                        Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
+                    } else {
+                        val name = Uri.parse(url).lastPathSegment.orEmpty().substringBeforeLast('.')
+                            .ifBlank { file.name.substringBeforeLast('.') }
+                        pendingWebExtension = PendingExtensionInstall(
+                            extension = CatalogExtension(slug = "", name = name, summaryRes = R.string.extensions_add_title, extensionId = ""),
+                            file = file,
+                            sizeBytes = file.length()
+                        )
+                        ownedFile = null
+                    }
+                } finally {
+                    ownedFile?.delete()
+                    webExtensionBusy = false
+                }
             }
+        }
+        viewModel.onExtensionInstallRequest = handler
+        onDispose {
+            if (viewModel.onExtensionInstallRequest === handler) viewModel.onExtensionInstallRequest = {}
+            val item = pendingWebExtension
+            pendingWebExtension = null
+            item?.file?.delete()
         }
     }
 
@@ -5659,12 +5715,17 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
         ExtensionInstallSheet(
             pending = item,
             onCancel = {
-                item.file.delete()
-                pendingWebExtension = null
-            },
-            onInstall = { allowPrivate ->
-                viewModel.installExtensionFromUrl(item.file, allowPrivate) { installed ->
+                if (pendingWebExtension === item) {
                     pendingWebExtension = null
+                    item.file.delete()
+                }
+            },
+            onInstall = install@{ allowPrivate ->
+                if (pendingWebExtension !== item) return@install
+                pendingWebExtension = null
+                webExtensionBusy = true
+                viewModel.installExtensionFromUrl(item.file, allowPrivate) { installed ->
+                    webExtensionBusy = false
                     Toast.makeText(
                         context,
                         context.getString(

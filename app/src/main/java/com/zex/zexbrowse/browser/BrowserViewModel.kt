@@ -858,8 +858,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 // addons.mozilla.org 的「添加到 Firefox」最终会导航到一个 .xpi 地址。
                 // 这里拦下来直接交给扩展控制器安装，而不是让 Gecko 当成普通下载，
                 // 否则用户点完只会得到一个文件，还得自己找地方装。
-                if (uri.endsWith(".xpi", ignoreCase = true) &&
-                    (uri.startsWith("https://") || uri.startsWith("http://"))
+                if ((uri.startsWith("https://") || uri.startsWith("http://")) &&
+                    Uri.parse(uri).path?.endsWith(".xpi", ignoreCase = true) == true
                 ) {
                     // 交给界面下载并弹确认面板：直接静默安装的话，
                     // 用户看不到来源与体积，也没有取消的机会
@@ -1501,6 +1501,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         expectedId: String,
         allowPrivate: Boolean,
         onResult: (WebExtension?) -> Unit
+    ) = installExtensionPackage(file, expectedId, allowPrivate, onResult)
+
+    /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
+    var onExtensionInstallRequest: (String) -> Unit = {}
+
+    /** Takes ownership of a confirmed web or picker package whose extension ID is unknown. */
+    fun installExtensionFromUrl(file: File, allowPrivate: Boolean, onResult: (WebExtension?) -> Unit) =
+        installExtensionPackage(file, null, allowPrivate, onResult)
+
+    private fun installExtensionPackage(
+        file: File,
+        expectedId: String?,
+        allowPrivate: Boolean,
+        onResult: (WebExtension?) -> Unit
     ) {
         val controller = runtime.webExtensionController
         if (controller.promptDelegate != null) {
@@ -1512,64 +1526,32 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // Gecko supplies the install source URI in the prompt. Consent applies to this package once.
         val installUri = Uri.fromFile(file).toString()
         var approved = false
+        val delegate = object : WebExtensionController.PromptDelegate {
+            override fun onInstallPromptRequest(
+                extension: WebExtension,
+                permissions: Array<String>,
+                origins: Array<String>,
+                dataCollectionPermissions: Array<String>
+            ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                val allow = !approved && extension.location == installUri &&
+                    (expectedId == null || extension.id == expectedId)
+                if (allow) approved = true
+                return GeckoResult.fromValue(
+                    WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
+                )
+            }
+        }
+        var finished = false
         fun finish(extension: WebExtension?) {
-            controller.setPromptDelegate(null)
+            if (finished) return
+            finished = true
+            if (controller.promptDelegate === delegate) controller.setPromptDelegate(null)
             file.delete()
             onResult(extension)
         }
 
         runCatching {
-            controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
-                override fun onInstallPromptRequest(
-                    extension: WebExtension,
-                    permissions: Array<String>,
-                    origins: Array<String>,
-                    dataCollectionPermissions: Array<String>
-                ): GeckoResult<WebExtension.PermissionPromptResponse> {
-                    val allow = !approved && extension.id == expectedId && extension.location == installUri
-                    if (allow) approved = true
-                    return GeckoResult.fromValue(
-                        WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
-                    )
-                }
-            })
-            controller.install(installUri).accept({ finish(it) }, { finish(null) })
-        }.onFailure { finish(null) }
-    }
-
-    /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
-    var onExtensionInstallRequest: (String) -> Unit = {}
-
-    /**
-     * 安装从网页下载的扩展包。
-     *
-     * 与 [installExtension] 的区别：来源是网页里的安装按钮，安装前拿不到扩展 id，
-     * 因此只校验「安装来源就是这个文件」，不校验 id。
-     */
-    fun installExtensionFromUrl(file: File, allowPrivate: Boolean, onResult: (WebExtension?) -> Unit) {
-        val controller = runtime.webExtensionController
-        val installUri = Uri.fromFile(file).toString()
-        var approved = false
-        fun finish(extension: WebExtension?) {
-            controller.setPromptDelegate(null)
-            file.delete()
-            onResult(extension)
-        }
-        runCatching {
-            controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
-                override fun onInstallPromptRequest(
-                    extension: WebExtension,
-                    permissions: Array<String>,
-                    origins: Array<String>,
-                    dataCollectionPermissions: Array<String>
-                ): GeckoResult<WebExtension.PermissionPromptResponse> {
-                    val allow = !approved && extension.location == installUri
-                    if (allow) approved = true
-                    return GeckoResult.fromValue(
-                        WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
-                    )
-                }
-            })
+            controller.setPromptDelegate(delegate)
             controller.install(installUri).accept({ finish(it) }, { finish(null) })
         }.onFailure { finish(null) }
     }
@@ -1578,7 +1560,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun findExtension(id: String, onResult: (WebExtension?) -> Unit) {
         runCatching {
             runtime.webExtensionController.list().accept({ list ->
-                onResult(list.firstOrNull { it.id == id })
+                onResult(list?.firstOrNull { it.id == id })
             }, { onResult(null) })
         }.onFailure { onResult(null) }
     }

@@ -107,7 +107,7 @@
     <string name="extensions_enabled_desc">Turning this off stops the extension immediately</string>
     <string name="extensions_details">Details</string>
     <string name="extensions_permissions">Permissions</string>
-    <string name="extensions_permissions_body">Permissions are declared by the extension's manifest and verified by Gecko at install time. See the extension's page for the full list.</string>
+    <string name="extensions_permissions_body">Permissions are declared by the extension\'s manifest and verified by Gecko at install time. See the extension\'s page for the full list.</string>
     <string name="extensions_remove">Remove</string>
     <string name="extensions_info_version">Version %1$s</string>
     <string name="extensions_open_homepage">Open author page</string>
