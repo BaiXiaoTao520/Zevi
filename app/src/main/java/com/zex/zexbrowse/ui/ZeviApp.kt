@@ -1053,26 +1053,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
     val extensionPopup by browserViewModel.extensionPopup.collectAsState()
-    // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
-    // 顶部留出拖动手柄的位置，避免误触把面板拖掉
-    extensionPopup?.let { session ->
-        val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = browserViewModel::dismissExtensionPopup,
-            sheetState = popupSheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            dragHandle = { BottomSheetDefaults.DragHandle() }
-        ) {
-            key(session) {
-                AndroidView(
-                    factory = { GeckoView(it).apply { setSession(session) } },
-                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
-                    onRelease = { it.releaseSession() }
-                )
-            }
-        }
-    }
     browserViewModel.securityMode = settings.securityMode
     browserViewModel.syncSettings(settings)
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1472,6 +1452,45 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     }
 
     MaterialExpressiveTheme(colorScheme = colorScheme) {
+        // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
+        // 顶部留出拖动手柄的位置，避免误触把面板拖掉
+        val session = extensionPopup
+        if (session != null) key(session) {
+            val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val popupScope = rememberCoroutineScope()
+            val closePopup: () -> Unit = {
+                popupScope.launch {
+                    runCatching { popupSheetState.hide() }
+                    browserViewModel.dismissExtensionPopup(session)
+                }
+            }
+            ModalBottomSheet(
+                onDismissRequest = { browserViewModel.dismissExtensionPopup(session) },
+                sheetState = popupSheetState,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                // 容器色跟随主题：扩展页面本身可能是白底，顶部留白会显得刺眼
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                // 关闭手势只留给顶部手柄：不禁用的话，扩展页面里上下滑动
+                // 会被底部面板的嵌套滚动接管，表现为「页面滑不动、面板跟着缩」
+                sheetGesturesEnabled = false,
+                dragHandle = {
+                    // 手柄本身仍可点按收起，保留一个不依赖滑动的出口
+                    Box(
+                        Modifier.fillMaxWidth().height(28.dp).clickable(onClick = closePopup),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BottomSheetDefaults.DragHandle()
+                    }
+                }
+            ) {
+                AndroidView(
+                    factory = { GeckoView(it).apply { setSession(session) } },
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
+                    onRelease = { it.releaseSession() }
+                )
+            }
+        }
+
         CompositionLocalProvider(LocalVibrantTheme provides isVibrantTheme(settings.colorTheme)) {
         Surface {
             Box(Modifier.fillMaxSize()) {
@@ -2554,6 +2573,8 @@ private fun ExtensionQuickSheet(
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    // 徽标数字与页面版一致：都取自扩展上报的 browserAction 状态
+    val actions by viewModel.extensionActions.collectAsState()
     LaunchedEffect(Unit) {
         viewModel.loadInstalledExtensions { result ->
             result.fold(
@@ -2632,12 +2653,26 @@ private fun ExtensionQuickSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val version = extension.metaData.version
-                                if (!version.isNullOrBlank()) {
-                                    Text(
-                                        version,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!version.isNullOrBlank()) {
+                                        Text(
+                                            version,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    val badge = actions[extension.id]?.badgeText?.takeIf { it.isNotBlank() }
+                                    if (badge != null) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(color = MaterialTheme.colorScheme.error, shape = CircleShape) {
+                                            Text(
+                                                badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onError,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3061,9 +3096,8 @@ private fun ExtensionsScreen(
 
     val installedIds = installed.map { it.id }.toSet()
 
-    // 扩展动作（browserAction）里的徽标数字：工具箱按钮上有，
-    // 管理页这里也显示一份，两个入口看到的状态保持一致
-    val extensionActions by viewModel.extensionActions.collectAsState()
+    // 徽标数字只在工具箱的底部面板里展示，页面版保持干净的列表
+
 
     // 从系统文件选择器挑一个 .xpi 安装。
     // 不限定 MIME：部分文件管理器把 .xpi 报成 application/octet-stream，限定类型反而选不到。
@@ -3206,7 +3240,6 @@ private fun ExtensionsScreen(
                         iconUrl = recommendedExtensions
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
-                        badge = extensionActions[ext.id]?.badgeText?.takeIf { it.isNotBlank() },
                         onOpen = { onExtensionDetail(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
@@ -3338,7 +3371,6 @@ private fun InstalledExtensionRow(
     version: String,
     enabled: Boolean,
     iconUrl: String?,
-    badge: String?,
     onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
@@ -3385,27 +3417,12 @@ private fun InstalledExtensionRow(
                     .clickable(onClick = onOpen)
                     .padding(vertical = 2.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.bodyMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    if (badge != null) {
-                        Spacer(Modifier.width(6.dp))
-                        // 红点数字：与扩展自己在工具栏上的徽标一致
-                        Surface(color = MaterialTheme.colorScheme.error, shape = CircleShape) {
-                            Text(
-                                badge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onError,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
                 if (version.isNotBlank()) {
                     Text(
                         version,
@@ -5612,6 +5629,10 @@ private fun BrowserScreen(
             scope.launch {
                 if (webExtensionBusy || pendingWebExtension != null) return@launch
                 webExtensionBusy = true
+                // 网页自己的按钮状态由 AMO 的安装 API 驱动，GeckoView 不提供，
+                // 点了之后按钮会一直停在「添加到 Firefox」；这里立刻给一条提示，
+                // 让用户知道应用已经在处理，而不是点了个没反应的按钮
+                Toast.makeText(context, context.getString(R.string.extensions_fetching), Toast.LENGTH_SHORT).show()
                 var ownedFile: File? = null
                 try {
                     ownedFile = runCatching { File.createTempFile("ext_web_", ".xpi", context.cacheDir) }.getOrNull()

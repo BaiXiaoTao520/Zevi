@@ -298,13 +298,13 @@ jobs:
 
       - name: 重命名产物
         run: |
-          # 资产名固定成 app-release.apk：客户端可以按
-          # releases/download/v<版本>/app-release.apk 直接拼出直链，
-          # 不用先去翻 Release 页面手动点下载。
+          # 测试包与正式包同名规则：Zevi-版本号-arm64-v8a.apk
+          # 版本号带后缀（如 14.0.5.beta.6），下载后能直接看出是测试版
           mkdir -p "$RUNNER_TEMP/out"
-          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/app-release.apk"
+          ARTIFACT="Zevi-${{ steps.version.outputs.name }}-arm64-v8a.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/out/$ARTIFACT"
           cd "$RUNNER_TEMP/out"
-          sha256sum -- app-release.apk > SHA256SUMS.txt
+          sha256sum -- "$ARTIFACT" > SHA256SUMS.txt
 
       - name: 清理全部旧 Pre-release
         env:
