@@ -164,8 +164,6 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
@@ -2072,7 +2070,7 @@ private fun GlassSurface(modifier: Modifier = Modifier, tint: Color? = null, con
  * @param onSettings 进入设置页
  */
 @Composable
-private fun HomeHeader(tabCount: Int, onTabs: () -> Unit, onHistory: () -> Unit, onMenu: () -> Unit) {
+private fun HomeHeader(onMenu: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 12.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -2087,20 +2085,11 @@ private fun HomeHeader(tabCount: Int, onTabs: () -> Unit, onHistory: () -> Unit,
             Spacer(Modifier.height(2.dp))
             ClockText()
         }
-        // 标签管理：与浏览器页底部工具栏的标签按钮同源（Tab 图标 + 数量徽标），
-        // 让用户不用先进网页就能看到/管理已开的标签
-        IconButton(onClick = onTabs) {
-            if (tabCount > 0) {
-                BadgedBox(badge = { Badge { Text(tabCount.toString()) } }) {
-                    Icon(Icons.Default.Tab, stringResource(R.string.s114), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            } else {
-                Icon(Icons.Default.Tab, stringResource(R.string.s114), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+        // 顶栏只留一个竖三点：标签、历史、扩展、设置统一收进菜单，
+        // 右侧不再挤四个图标，首页看起来更干净
+        IconButton(onClick = onMenu) {
+            Icon(Icons.Default.MoreVert, stringResource(R.string.home_menu_title), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        IconButton(onClick = onHistory) { Icon(Icons.Default.History, stringResource(R.string.s058), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        // 竖三点：设置之外还会放扩展管理这类入口，用齿轮会显得只有设置
-        IconButton(onClick = onMenu) { Icon(Icons.Default.MoreVert, stringResource(R.string.home_menu_title), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 
@@ -2112,7 +2101,14 @@ private fun HomeHeader(tabCount: Int, onTabs: () -> Unit, onHistory: () -> Unit,
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HomeMenuSheet(onExtensions: () -> Unit, onSettings: () -> Unit, onDismiss: () -> Unit) {
+private fun HomeMenuSheet(
+    onExtensions: () -> Unit,
+    onTabs: () -> Unit,
+    tabCount: Int,
+    onHistory: () -> Unit,
+    onSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -2131,6 +2127,17 @@ private fun HomeMenuSheet(onExtensions: () -> Unit, onSettings: () -> Unit, onDi
                 subtitle = stringResource(R.string.home_menu_extensions_desc),
                 badge = "Beta",
                 onClick = onExtensions
+            )
+            HomeMenuRow(
+                icon = Icons.Default.Tab,
+                title = stringResource(R.string.home_menu_tabs),
+                badge = tabCount.takeIf { it > 0 }?.toString(),
+                onClick = onTabs
+            )
+            HomeMenuRow(
+                icon = Icons.Default.History,
+                title = stringResource(R.string.home_menu_history),
+                onClick = onHistory
             )
             HomeMenuRow(
                 icon = Icons.Default.Settings,
@@ -2350,7 +2357,7 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            HomeHeader(tabCount = tabCount, onTabs = onTabs, onHistory = onHistory, onMenu = { showMenu = true })
+            HomeHeader(onMenu = { showMenu = true })
 
             // 搜索框：毛玻璃卡片样式（半透明底 + 描边 + 聚焦发光环）。
             // 点击输入框之外的任意位置会先清掉焦点，光晕随之熄灭。
@@ -2447,6 +2454,15 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
                     menuContext.getString(R.string.home_menu_extensions_coming),
                     Toast.LENGTH_SHORT
                 ).show()
+            },
+            onTabs = {
+                showMenu = false
+                onTabs()
+            },
+            tabCount = tabCount,
+            onHistory = {
+                showMenu = false
+                onHistory()
             },
             onSettings = {
                 showMenu = false

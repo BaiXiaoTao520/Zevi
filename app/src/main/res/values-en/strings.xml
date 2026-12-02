@@ -99,6 +99,8 @@
     <string name="home_menu_extensions">Extensions</string>
     <string name="home_menu_extensions_desc">Add and manage browser extensions, same mechanism as Firefox</string>
     <string name="home_menu_extensions_coming">Extension support is in development</string>
+    <string name="home_menu_tabs">Tabs</string>
+    <string name="home_menu_history">History</string>
     <string name="home_menu_settings">Browser settings</string>
     <string name="root_install_section">Installation</string>
     <string name="root_install_title">Root silent install</string>
