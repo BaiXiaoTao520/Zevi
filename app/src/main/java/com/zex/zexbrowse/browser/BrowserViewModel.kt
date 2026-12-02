@@ -1552,6 +1552,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val defaultActions = mutableMapOf<String, CachedAction>()
     private val sessionActions = mutableMapOf<GeckoSession, MutableMap<String, CachedAction>>()
 
+    /**
+     * 扩展专属浏览页的会话。
+     *
+     * 扩展的设置页（moz-extension://…）不放进普通标签：那条链路会混进标签管理，
+     * 用户还得靠普通刷新返回键去操作。这里单独开一个会话，配独立工具栏。
+     */
+    private val _extensionPageSession = MutableStateFlow<GeckoSession?>(null)
+    val extensionPageSession = _extensionPageSession.asStateFlow()
+
+    fun openExtensionPage(url: String) {
+        closeExtensionPage()
+        runCatching {
+            val session = GeckoSession(GeckoSessionSettings.Builder().build())
+            session.open(runtime)
+            session.loadUri(url)
+            _extensionPageSession.value = session
+        }
+    }
+
+    fun closeExtensionPage() {
+        _extensionPageSession.value?.let { runCatching { it.close() } }
+        _extensionPageSession.value = null
+    }
+
     private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
     val extensionPopup = _extensionPopup.asStateFlow()
     private var popupExtensionId: String? = null

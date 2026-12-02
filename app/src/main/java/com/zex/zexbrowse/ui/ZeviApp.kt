@@ -332,7 +332,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, EXTENSIONS, EXTENSION_DETAIL, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
+enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, EXTENSIONS, EXTENSION_DETAIL, EXTENSION_PAGE, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
 
 data class QuickSite(val title: String, val url: String, val icon: String)
 
@@ -1847,12 +1847,21 @@ private fun PageContent(
         Page.EXTENSIONS -> ExtensionsScreen(
             viewModel = browserViewModel,
             onOpenBrowser = openBrowser,
+            onExtensionDetail = { id ->
+                extensionDetailId = id
+                navigate(Page.EXTENSION_DETAIL)
+            },
+            onBack = goBack
+        )
+        Page.EXTENSION_PAGE -> ExtensionPageScreen(
+            viewModel = browserViewModel,
+            onHome = resetToHome,
             onBack = goBack
         )
         Page.EXTENSION_DETAIL -> ExtensionDetailScreen(
             viewModel = browserViewModel,
             extensionId = extensionDetailId,
-            onOpenBrowser = { navigate(Page.BROWSER) },
+            onOpenExtensionPage = { navigate(Page.EXTENSION_PAGE) },
             onBack = goBack
         )
         Page.SETTINGS -> SettingsScreen(
@@ -2651,6 +2660,54 @@ private fun ExtensionQuickSheet(
 }
 
 /**
+ * 扩展专属浏览页。
+ *
+ * 扩展的设置页（moz-extension://…）单独一页打开，配自己的刷新与强制退出：
+ * 扩展页面偶尔会卡在加载中，没有这个出口用户只能杀进程。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit, onBack: () -> Unit) {
+    val session by viewModel.extensionPageSession.collectAsState()
+    val current = session
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(R.string.extensions_open_options)) },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.s063)) }
+            },
+            actions = {
+                IconButton(onClick = { runCatching { current?.reload() } }) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.extensions_page_reload))
+                }
+                TextButton(onClick = {
+                    viewModel.closeExtensionPage()
+                    onHome()
+                }) {
+                    Text(stringResource(R.string.extensions_page_force_exit))
+                }
+            }
+        )
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (current != null) {
+                key(current) {
+                    AndroidView(
+                        factory = { GeckoView(it).apply { setSession(current) } },
+                        modifier = Modifier.fillMaxSize(),
+                        onRelease = { it.releaseSession() }
+                    )
+                }
+            }
+        }
+    }
+    // 离开这一页就释放会话，避免扩展页面在后台一直跑
+    DisposableEffect(Unit) {
+        onDispose { viewModel.closeExtensionPage() }
+    }
+}
+
+/**
  * 单个扩展的详情页。
  *
  * 只放管理动作：启停、是否允许隐私浏览、详情与权限说明、移除。
@@ -2661,7 +2718,7 @@ private fun ExtensionQuickSheet(
 private fun ExtensionDetailScreen(
     viewModel: BrowserViewModel,
     extensionId: String?,
-    onOpenBrowser: () -> Unit,
+    onOpenExtensionPage: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2739,8 +2796,9 @@ private fun ExtensionDetailScreen(
                     TextButton(
                         onClick = {
                             if (!optionsUrl.isNullOrBlank()) {
-                                viewModel.newTab(initialUrl = optionsUrl)
-                                onOpenBrowser()
+                                // 走专属浏览页：不混进普通标签，卡住时能强制退出
+                                viewModel.openExtensionPage(optionsUrl)
+                                onOpenExtensionPage()
                             } else {
                                 Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
                             }
@@ -2842,7 +2900,12 @@ private fun ExtensionDetailScreen(
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> Unit, onBack: () -> Unit) {
+private fun ExtensionsScreen(
+    viewModel: BrowserViewModel,
+    onOpenBrowser: () -> Unit,
+    onExtensionDetail: (String) -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var installed by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
@@ -3045,7 +3108,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> U
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
                         badge = extensionActions[ext.id]?.badgeText?.takeIf { it.isNotBlank() },
-                        onOpen = { viewModel.clickExtensionAction(ext.id) },
+                        onOpen = { onExtensionDetail(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
