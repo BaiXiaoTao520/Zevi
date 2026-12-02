@@ -855,6 +855,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 // 很多站点的下载地址先 302 到验证/登录页，按后缀提前拒绝会让验证页根本加载不出来。
                 val uri = request.uri
 
+                // addons.mozilla.org 的「添加到 Firefox」最终会导航到一个 .xpi 地址。
+                // 这里拦下来直接交给扩展控制器安装，而不是让 Gecko 当成普通下载，
+                // 否则用户点完只会得到一个文件，还得自己找地方装。
+                if (uri.endsWith(".xpi", ignoreCase = true) &&
+                    (uri.startsWith("https://") || uri.startsWith("http://"))
+                ) {
+                    installExtension(uri) { }
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+
                 // 国内搜索引擎：先拦下来做隐私确认，用户确认后才放行。
                 // 覆盖点链接、重定向、脚本跳转等不走地址栏的路径。
                 // 已确认过该主机的，后续导航（翻页、动态跳转）一律直接放行。
@@ -1523,6 +1533,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             })
             controller.install(installUri).accept({ finish(it) }, { finish(null) })
         }.onFailure { finish(null) }
+    }
+
+    /** 按 id 找已安装扩展：详情页只持有 id，避免把 Gecko 对象存进界面状态 */
+    fun findExtension(id: String, onResult: (WebExtension?) -> Unit) {
+        runCatching {
+            runtime.webExtensionController.list().accept({ list ->
+                onResult(list.firstOrNull { it.id == id })
+            }, { onResult(null) })
+        }.onFailure { onResult(null) }
     }
 
     /**
