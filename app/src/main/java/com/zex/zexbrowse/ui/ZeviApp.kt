@@ -2117,6 +2117,16 @@ private fun HomeMenuSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    // 先播收起动画再执行动作：这些动作都会切换页面，
+    // 反过来做会让页面在面板还没收完时就跳走，看起来像两个动画打架。
+    val run: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+            action()
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -2133,23 +2143,23 @@ private fun HomeMenuSheet(
                 title = stringResource(R.string.home_menu_extensions),
                 subtitle = stringResource(R.string.home_menu_extensions_desc),
                 badge = "Beta",
-                onClick = onExtensions
+                onClick = { run(onExtensions) }
             )
             HomeMenuRow(
                 icon = Icons.Default.Tab,
                 title = stringResource(R.string.home_menu_tabs),
                 badge = tabCount.takeIf { it > 0 }?.toString(),
-                onClick = onTabs
+                onClick = { run(onTabs) }
             )
             HomeMenuRow(
                 icon = Icons.Default.History,
                 title = stringResource(R.string.home_menu_history),
-                onClick = onHistory
+                onClick = { run(onHistory) }
             )
             HomeMenuRow(
                 icon = Icons.Default.Settings,
                 title = stringResource(R.string.home_menu_settings),
-                onClick = onSettings
+                onClick = { run(onSettings) }
             )
         }
     }

@@ -1470,7 +1470,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun loadInstalledExtensions(onResult: (List<WebExtension>) -> Unit) {
         runCatching {
             runtime.webExtensionController.list().accept({ list ->
-                onResult(list.filterNot { it.id in builtInExtensionIds })
+                // 内置扩展一律不暴露：强制暗色、广告隐藏、假冒站点拦截都是应用自己的功能，
+                // 出现在扩展列表里会让用户以为是可以自行卸载的第三方扩展。
+                // 除了按 id 精确匹配，再按 zex- 前缀兜一层，以后新增内置扩展不会被漏掉。
+                onResult(list.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") })
             }, { onResult(emptyList()) })
         }.onFailure { onResult(emptyList()) }
     }
