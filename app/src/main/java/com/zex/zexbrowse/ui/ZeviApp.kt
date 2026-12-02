@@ -2509,7 +2509,6 @@ private data class PendingExtensionInstall(
 @Composable
 private fun ExtensionQuickSheet(
     viewModel: BrowserViewModel,
-    onOpenOptions: (WebExtension) -> Unit,
     onDetail: (String) -> Unit,
     onManageAll: () -> Unit,
     onDismiss: () -> Unit
@@ -2576,7 +2575,9 @@ private fun ExtensionQuickSheet(
                         Row(
                             Modifier.weight(1f)
                                 .clip(MaterialTheme.shapes.small)
-                                .clickable { run { onOpenOptions(extension) } }
+                                // 点行进专属设置页：扩展自己的配置页从那里再进，
+                                // 避免在浏览页里直接打开一个 moz-extension 页面
+                                .clickable { run { onDetail(extension.id) } }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2701,6 +2702,22 @@ private fun ExtensionDetailScreen(viewModel: BrowserViewModel, extensionId: Stri
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 Column(Modifier.fillMaxWidth()) {
+                    // 扩展作者自己的配置页（如 Dark Reader 的调节面板）。
+                    // 没有 options_page 的扩展这里置灰，避免点了没反应。
+                    val optionsUrl = extension?.metaData?.optionsPageUrl
+                    TextButton(
+                        onClick = {
+                            if (!optionsUrl.isNullOrBlank()) {
+                                openInBrowser(context, optionsUrl)
+                            } else {
+                                Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.extensions_open_options))
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     TextButton(onClick = { showInfo = true }, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.extensions_details))
                     }
@@ -2710,6 +2727,14 @@ private fun ExtensionDetailScreen(viewModel: BrowserViewModel, extensionId: Stri
                     }
                 }
             }
+            // 如实说明兼容性：GeckoView 只实现了一部分 WebExtension API，
+            // 依赖 tabs / contextMenus 等接口的扩展不会完全生效
+            Text(
+                stringResource(R.string.extensions_compat_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
             Spacer(Modifier.height(4.dp))
             Button(
                 onClick = {
@@ -2979,6 +3004,10 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                         name = ext.metaData.name ?: ext.id,
                         version = ext.metaData.version ?: "",
                         enabled = ext.metaData.enabled,
+                        // 推荐目录里登记过 id 的扩展才有真实图标
+                        iconUrl = recommendedExtensions
+                            .firstOrNull { it.extensionId == ext.id }
+                            ?.let { catalog -> icons[catalog.slug] },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
@@ -3099,6 +3128,7 @@ private fun InstalledExtensionRow(
     name: String,
     version: String,
     enabled: Boolean,
+    iconUrl: String?,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -3111,18 +3141,28 @@ private fun InstalledExtensionRow(
             Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                modifier = Modifier.size(36.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                shape = MaterialTheme.shapes.small
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Extension,
-                        null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
+            // 能在推荐目录里匹配到的扩展用真实图标，匹配不到才退回占位图标
+            if (iconUrl != null) {
+                AsyncImage(
+                    model = iconUrl,
+                    contentDescription = name,
+                    modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.small),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Extension,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
             Spacer(Modifier.width(12.dp))
@@ -5742,15 +5782,6 @@ private fun BrowserScreen(
     if (showExtensionSheet) {
         ExtensionQuickSheet(
             viewModel = viewModel,
-            onOpenOptions = { extension ->
-                val url = extension.metaData.optionsPageUrl
-                if (!url.isNullOrBlank()) {
-                    showExtensionSheet = false
-                    viewModel.newTab(initialUrl = url)
-                } else {
-                    Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
-                }
-            },
             onDetail = { id ->
                 showExtensionSheet = false
                 onExtensionDetail(id)

@@ -224,6 +224,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     init {
         runCatching { lastColorScheme = runtime.settings.getPreferredColorScheme() }
+        // 扩展自己开新标签（欢迎页、配置页）时走 TabDelegate：
+        // 不接这个回调，Gecko 只会记一条 NewTab 事件，用户什么也看不到。
+        runCatching {
+            runtime.webExtensionController.setTabDelegate(object : WebExtensionController.TabDelegate {
+                override fun onNewTab(extension: WebExtension, session: GeckoSession): GeckoResult<GeckoSession>? =
+                    runCatching { GeckoResult.fromValue(createNewSessionForUri("about:blank", false)) }.getOrNull()
+
+                override fun onCloseTab(extension: WebExtension, session: GeckoSession) {
+                    val tab = _tabs.value.firstOrNull { it.session === session } ?: return
+                    close(tab.id)
+                }
+            })
+        }
         // 内存压力：释放可重新捕获的后台标签预览图，保留会话及前进/后退历史。
         (application as? ZeviApplication)?.onMemoryPressure = { level ->
             if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
