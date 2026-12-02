@@ -2118,11 +2118,9 @@ private fun HomeMenuSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    // 先播收起动画再执行动作：这些动作都会切换页面，
-    // 反过来做会让页面在面板还没收完时就跳走，看起来像两个动画打架。
     val run: (() -> Unit) -> Unit = { action ->
         scope.launch {
-            runCatching { sheetState.hide() }
+            sheetState.hide()
             onDismiss()
             action()
         }
@@ -2135,7 +2133,10 @@ private fun HomeMenuSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             HomeMenuRow(
@@ -2461,25 +2462,12 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
     }
 
     if (showMenu) {
-        val menuContext = LocalContext.current
         HomeMenuSheet(
-            onExtensions = {
-                showMenu = false
-                onExtensions()
-            },
-            onTabs = {
-                showMenu = false
-                onTabs()
-            },
+            onExtensions = onExtensions,
+            onTabs = onTabs,
             tabCount = tabCount,
-            onHistory = {
-                showMenu = false
-                onHistory()
-            },
-            onSettings = {
-                showMenu = false
-                onSettings()
-            },
+            onHistory = onHistory,
+            onSettings = onSettings,
             onDismiss = { showMenu = false }
         )
     }
