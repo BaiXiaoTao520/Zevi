@@ -2544,6 +2544,21 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            // 顶部说明：扩展来自第三方作者，出问题需要用户自行承担
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        stringResource(R.string.extensions_disclaimer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(14.dp)
+                    )
+                }
+            }
             item { SectionHeader(stringResource(R.string.extensions_installed)) }
             if (loading) {
                 item {

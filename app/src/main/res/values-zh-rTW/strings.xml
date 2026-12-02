@@ -101,6 +101,7 @@
     <string name="home_menu_tabs">分頁管理</string>
     <string name="home_menu_history">瀏覽記錄</string>
     <string name="extensions_title">擴充套件管理</string>
+    <string name="extensions_disclaimer">這裡的擴充套件由第三方作者開發，透過 addons.mozilla.org 分發。Zevi 只負責安裝與執行，不對擴充套件本身的功能、穩定性或安全性負責；因安裝或使用擴充套件導致的隱私洩露、帳號異常、資料遺失等問題，需要你自行承擔並聯絡擴充套件作者處理。</string>
     <string name="extensions_installed">已安裝</string>
     <string name="extensions_recommended">熱門推薦</string>
     <string name="extensions_loading">正在載入…</string>

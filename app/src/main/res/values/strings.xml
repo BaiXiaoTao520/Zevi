@@ -101,6 +101,7 @@
     <string name="home_menu_tabs">标签管理</string>
     <string name="home_menu_history">浏览记录</string>
     <string name="extensions_title">扩展管理</string>
+    <string name="extensions_disclaimer">这里的扩展由第三方作者开发，通过 addons.mozilla.org 分发。Zevi 只负责安装与运行，不对扩展本身的功能、稳定性或安全性负责；因安装或使用扩展导致的隐私泄露、账号异常、数据丢失等问题，需要你自行承担并联系扩展作者处理。</string>
     <string name="extensions_installed">已安装</string>
     <string name="extensions_recommended">热门推荐</string>
     <string name="extensions_loading">正在加载…</string>

@@ -101,6 +101,7 @@
     <string name="home_menu_tabs">Tabs</string>
     <string name="home_menu_history">History</string>
     <string name="extensions_title">Extensions</string>
+    <string name="extensions_disclaimer">These extensions are built by third-party authors and distributed via addons.mozilla.org. Zevi only installs and runs them, and is not responsible for their functionality, stability or security. Any privacy leak, account issue or data loss caused by installing or using an extension is at your own risk; please contact the extension author for support.</string>
     <string name="extensions_installed">Installed</string>
     <string name="extensions_recommended">Recommended</string>
     <string name="extensions_loading">Loading…</string>
