@@ -114,6 +114,7 @@
     <string name="extensions_add_custom">添加自定义扩展</string>
     <string name="extensions_add_custom_desc">从本地选择一个 .xpi 扩展包安装</string>
     <string name="extensions_pick_failed">读取所选文件失败</string>
+    <string name="extensions_fetching">正在获取扩展…</string>
     <string name="extensions_page_reload">刷新</string>
     <string name="extensions_page_force_exit">强制退出</string>
     <string name="extensions_open_options">打开扩展设置页</string>

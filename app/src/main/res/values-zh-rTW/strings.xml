@@ -114,6 +114,7 @@
     <string name="extensions_add_custom">新增自訂擴充套件</string>
     <string name="extensions_add_custom_desc">從本機選擇一個 .xpi 擴充套件安裝</string>
     <string name="extensions_pick_failed">讀取所選檔案失敗</string>
+    <string name="extensions_fetching">正在取得擴充套件…</string>
     <string name="extensions_page_reload">重新整理</string>
     <string name="extensions_page_force_exit">強制退出</string>
     <string name="extensions_open_options">開啟擴充套件設定頁</string>

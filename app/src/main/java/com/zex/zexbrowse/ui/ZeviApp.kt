@@ -5647,6 +5647,10 @@ private fun BrowserScreen(
             scope.launch {
                 if (webExtensionBusy || pendingWebExtension != null) return@launch
                 webExtensionBusy = true
+                // 网页自己的按钮状态由 AMO 的安装 API 驱动，GeckoView 不提供，
+                // 点了之后按钮会一直停在「添加到 Firefox」；这里立刻给一条提示，
+                // 让用户知道应用已经在处理，而不是点了个没反应的按钮
+                Toast.makeText(context, context.getString(R.string.extensions_fetching), Toast.LENGTH_SHORT).show()
                 var ownedFile: File? = null
                 try {
                     ownedFile = runCatching { File.createTempFile("ext_web_", ".xpi", context.cacheDir) }.getOrNull()

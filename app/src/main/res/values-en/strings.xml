@@ -114,6 +114,7 @@
     <string name="extensions_add_custom">Add custom extension</string>
     <string name="extensions_add_custom_desc">Pick a local .xpi package to install</string>
     <string name="extensions_pick_failed">Could not read the selected file</string>
+    <string name="extensions_fetching">Fetching extension…</string>
     <string name="extensions_page_reload">Refresh</string>
     <string name="extensions_page_force_exit">Force exit</string>
     <string name="extensions_open_options">Open extension options</string>
