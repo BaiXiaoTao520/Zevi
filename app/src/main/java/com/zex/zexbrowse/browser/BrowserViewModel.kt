@@ -46,6 +46,7 @@ import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import org.mozilla.geckoview.StorageController
 import java.net.URLEncoder
+import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -1467,22 +1468,61 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     /** 列出用户安装的扩展（不含内置扩展） */
-    fun loadInstalledExtensions(onResult: (List<WebExtension>) -> Unit) {
+    fun loadInstalledExtensions(onResult: (Result<List<WebExtension>>) -> Unit) {
+        fun listFailure(cause: Throwable?) =
+            Result.failure<List<WebExtension>>(cause ?: IllegalStateException("GeckoView extension list failed"))
+
         runCatching {
             runtime.webExtensionController.list().accept({ list ->
                 // 内置扩展一律不暴露：强制暗色、广告隐藏、假冒站点拦截都是应用自己的功能，
                 // 出现在扩展列表里会让用户以为是可以自行卸载的第三方扩展。
                 // 除了按 id 精确匹配，再按 zex- 前缀兜一层，以后新增内置扩展不会被漏掉。
-                onResult(list.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") })
-            }, { onResult(emptyList()) })
-        }.onFailure { onResult(emptyList()) }
+                val extensions = list?.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") }
+                onResult(if (extensions == null) listFailure(null) else Result.success(extensions))
+            }, { onResult(listFailure(it)) })
+        }.onFailure { onResult(listFailure(it)) }
     }
 
-    /** 从 AMO 地址安装扩展；回调带回安装好的扩展，失败时为 null */
-    fun installExtension(url: String, onResult: (WebExtension?) -> Unit) {
+    /** Takes ownership of the confirmed package until Gecko finishes installing it. */
+    fun installExtension(
+        file: File,
+        expectedId: String,
+        allowPrivate: Boolean,
+        onResult: (WebExtension?) -> Unit
+    ) {
+        val controller = runtime.webExtensionController
+        if (controller.promptDelegate != null) {
+            file.delete()
+            onResult(null)
+            return
+        }
+
+        // Gecko supplies the install source URI in the prompt. Consent applies to this package once.
+        val installUri = Uri.fromFile(file).toString()
+        var approved = false
+        fun finish(extension: WebExtension?) {
+            controller.setPromptDelegate(null)
+            file.delete()
+            onResult(extension)
+        }
+
         runCatching {
-            runtime.webExtensionController.install(url).accept({ extension -> onResult(extension) }, { onResult(null) })
-        }.onFailure { onResult(null) }
+            controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+                override fun onInstallPromptRequest(
+                    extension: WebExtension,
+                    permissions: Array<String>,
+                    origins: Array<String>,
+                    dataCollectionPermissions: Array<String>
+                ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                    val allow = !approved && extension.id == expectedId && extension.location == installUri
+                    if (allow) approved = true
+                    return GeckoResult.fromValue(
+                        WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
+                    )
+                }
+            })
+            controller.install(installUri).accept({ finish(it) }, { finish(null) })
+        }.onFailure { finish(null) }
     }
 
     /**
@@ -1495,7 +1535,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         runCatching {
             runtime.webExtensionController
                 .setAllowedInPrivateBrowsing(extension, allowed)
-                .accept({ onResult(true) }, { onResult(false) })
+                .accept({ onResult(it?.metaData?.allowedInPrivateBrowsing == allowed) }, { onResult(false) })
         }.onFailure { onResult(false) }
     }
 
@@ -1505,7 +1545,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }.onFailure { onResult(false) }
     }
 
-    fun setExtensionEnabled(extension: WebExtension, enabled: Boolean, onResult: (Boolean) -> Unit) {
+    fun setExtensionEnabled(extension: WebExtension, enabled: Boolean, onResult: (WebExtension?) -> Unit) {
         runCatching {
             val controller = runtime.webExtensionController
             val result = if (enabled) {
@@ -1513,8 +1553,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             } else {
                 controller.disable(extension, WebExtensionController.EnableSource.APP)
             }
-            result.accept({ onResult(true) }, { onResult(false) })
-        }.onFailure { onResult(false) }
+            result.accept({ onResult(it) }, { onResult(null) })
+        }.onFailure { onResult(null) }
     }
 
     fun clearBrowserData(cookies: Boolean = true, cache: Boolean = true, history: Boolean = true, onComplete: (Boolean) -> Unit = {}) {

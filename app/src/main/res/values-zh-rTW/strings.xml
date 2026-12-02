@@ -106,6 +106,13 @@
     <string name="extensions_recommended">熱門推薦</string>
     <string name="extensions_loading">正在載入…</string>
     <string name="extensions_empty_installed">還沒有安裝任何擴充套件</string>
+    <string name="extensions_summary_ublock">封鎖廣告與追蹤指令碼，資源用量低、規則齊全</string>
+    <string name="extensions_summary_darkreader">為任何網頁套用深色主題，可逐站切換</string>
+    <string name="extensions_summary_tampermonkey">執行使用者指令碼，為網頁新增功能</string>
+    <string name="extensions_summary_bitwarden">開放原始碼密碼管理器，支援跨裝置同步</string>
+    <string name="extensions_summary_immersive">以雙語對照方式翻譯網頁內容</string>
+    <string name="extensions_list_failed">無法載入已安裝的擴充套件。</string>
+    <string name="extensions_private_failed">無法為 %1$s 啟用隱私瀏覽權限。</string>
     <string name="extensions_badge_installed">已安裝</string>
     <string name="extensions_uninstall">卸載</string>
     <string name="extensions_uninstall_failed">卸載失敗</string>

@@ -106,6 +106,13 @@
     <string name="extensions_recommended">热门推荐</string>
     <string name="extensions_loading">正在加载…</string>
     <string name="extensions_empty_installed">还没有安装任何扩展</string>
+    <string name="extensions_summary_ublock">拦截广告与追踪脚本，占用低、规则全</string>
+    <string name="extensions_summary_darkreader">为任意网页生成深色主题，可逐站开关</string>
+    <string name="extensions_summary_tampermonkey">运行用户脚本，给网页加功能</string>
+    <string name="extensions_summary_bitwarden">开源密码管理器，跨设备同步</string>
+    <string name="extensions_summary_immersive">双语对照翻译网页内容</string>
+    <string name="extensions_list_failed">无法加载已安装的扩展。</string>
+    <string name="extensions_private_failed">无法为 %1$s 启用隐私浏览权限。</string>
     <string name="extensions_badge_installed">已安装</string>
     <string name="extensions_uninstall">卸载</string>
     <string name="extensions_uninstall_failed">卸载失败</string>

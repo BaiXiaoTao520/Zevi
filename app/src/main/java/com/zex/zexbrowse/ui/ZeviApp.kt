@@ -1786,7 +1786,6 @@ private fun PageContent(
             onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
-            onExtensions = { navigate(Page.EXTENSIONS) },
             onSettings = { navigate(Page.SETTINGS) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
@@ -2489,7 +2488,7 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
 /** 待确认安装的扩展：扩展包已经落到本地缓存，取消时直接删掉 */
 private data class PendingExtensionInstall(
     val extension: CatalogExtension,
-    val file: java.io.File?,
+    val file: File,
     val sizeBytes: Long
 )
 
@@ -2508,16 +2507,29 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     var installed by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var icons by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
-    var enabledIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var listFailed by remember { mutableStateOf(false) }
+    var privateAccessFailures by remember { mutableStateOf<Set<String>>(emptySet()) }
     var installingSlug by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<PendingExtensionInstall?>(null) }
 
+    DisposableEffect(Unit) {
+        onDispose { pending?.file?.delete() }
+    }
+
     val refresh: () -> Unit = {
-        viewModel.loadInstalledExtensions { list ->
-            installed = list
+        viewModel.loadInstalledExtensions { result ->
+            result.onSuccess { installed = it }
+            listFailed = result.isFailure
             loading = false
-            // GeckoView 装完就是启用状态，新出现的扩展默认按启用展示
-            enabledIds = enabledIds + list.map { it.id }
+        }
+    }
+    val enablePrivateBrowsing: (WebExtension) -> Unit = { extension ->
+        viewModel.setExtensionPrivateBrowsing(extension, true) { ok ->
+            privateAccessFailures = if (ok) {
+                privateAccessFailures - extension.id
+            } else {
+                privateAccessFailures + extension.id
+            }
         }
     }
 
@@ -2529,7 +2541,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
         }
     }
 
-    val installedNames = installed.mapNotNull { it.metaData.name }.toSet()
+    val installedIds = installed.map { it.id }.toSet()
 
     Scaffold(topBar = {
         TopAppBar(
@@ -2560,6 +2572,12 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 }
             }
             item { SectionHeader(stringResource(R.string.extensions_installed)) }
+            if (listFailed) {
+                item {
+                    Text(stringResource(R.string.extensions_list_failed))
+                    TextButton(onClick = refresh) { Text(stringResource(R.string.recommend_retry)) }
+                }
+            }
             if (loading) {
                 item {
                     Text(
@@ -2568,7 +2586,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-            } else if (installed.isEmpty()) {
+            } else if (installed.isEmpty() && !listFailed) {
                 item {
                     Text(
                         stringResource(R.string.extensions_empty_installed),
@@ -2581,11 +2599,11 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                     InstalledExtensionRow(
                         name = ext.metaData.name ?: ext.id,
                         version = ext.metaData.version ?: "",
-                        enabled = ext.id in enabledIds,
+                        enabled = ext.metaData.enabled,
                         onToggle = { want ->
-                            viewModel.setExtensionEnabled(ext, want) { ok ->
-                                if (ok) {
-                                    enabledIds = if (want) enabledIds + ext.id else enabledIds - ext.id
+                            viewModel.setExtensionEnabled(ext, want) { updated ->
+                                if (updated != null) {
+                                    installed = installed.map { if (it.id == updated.id) updated else it }
                                 } else {
                                     Toast.makeText(context, context.getString(R.string.extensions_toggle_failed), Toast.LENGTH_SHORT).show()
                                 }
@@ -2598,10 +2616,23 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                                     context.getString(if (ok) R.string.extensions_removed else R.string.extensions_uninstall_failed),
                                     Toast.LENGTH_SHORT
                                 ).show()
-                                if (ok) refresh()
+                                if (ok) {
+                                    installed = installed.filterNot { it.id == ext.id }
+                                    privateAccessFailures = privateAccessFailures - ext.id
+                                    refresh()
+                                }
                             }
                         }
                     )
+                    if (ext.id in privateAccessFailures) {
+                        Text(
+                            stringResource(R.string.extensions_private_failed, ext.metaData.name ?: ext.id),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        TextButton(onClick = { enablePrivateBrowsing(ext) }) {
+                            Text(stringResource(R.string.recommend_retry))
+                        }
+                    }
                 }
             }
 
@@ -2610,21 +2641,27 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 RecommendedExtensionRow(
                     extension = ext,
                     iconUrl = icons[ext.slug],
-                    installed = ext.name in installedNames,
+                    installed = ext.extensionId in installedIds,
                     installing = installingSlug == ext.slug,
+                    canAdd = !loading && !listFailed && installingSlug == null && pending == null,
                     onAdd = {
-                        if (installingSlug == null) {
+                        if (installingSlug == null && pending == null) {
                             installingSlug = ext.slug
                             scope.launch {
-                                // 先把包拉到缓存：转圈期间用户能看到确实在做事，
-                                // 也顺带确认地址可达、拿到体积给确认面板显示
-                                val file = downloadExtensionPackage(context, ext.xpiUrl)
-                                delay(300)
-                                installingSlug = null
-                                if (file == null) {
-                                    Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
-                                } else {
-                                    pending = PendingExtensionInstall(ext, file, file.length())
+                                var ownedFile: File? = null
+                                try {
+                                    ownedFile = runCatching { File.createTempFile("ext_", ".xpi", context.cacheDir) }.getOrNull()
+                                    val file = ownedFile?.let { downloadExtensionPackage(it, ext.xpiUrl) }
+                                    delay(300)
+                                    if (file == null) {
+                                        Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        pending = PendingExtensionInstall(ext, file, file.length())
+                                        ownedFile = null
+                                    }
+                                } finally {
+                                    ownedFile?.delete()
+                                    installingSlug = null
                                 }
                             }
                         }
@@ -2638,27 +2675,32 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
         ExtensionInstallSheet(
             pending = item,
             onCancel = {
-                // 取消安装：删掉已经下好的扩展包，不留残文件
-                item.file?.delete()
-                pending = null
-            },
-            onInstall = { allowPrivate ->
-                viewModel.installExtension(item.extension.xpiUrl) { installed ->
-                    item.file?.delete()
+                if (pending === item) {
+                    item.file.delete()
                     pending = null
+                }
+            },
+            onInstall = install@{ allowPrivate ->
+                if (pending !== item) return@install
+                pending = null
+                installingSlug = item.extension.slug
+                viewModel.installExtension(item.file, item.extension.extensionId, allowPrivate) { extension ->
+                    installingSlug = null
                     Toast.makeText(
                         context,
                         context.getString(
-                            if (installed != null) R.string.extensions_installed_ok else R.string.extensions_install_failed,
+                            if (extension != null) R.string.extensions_installed_ok else R.string.extensions_install_failed,
                             item.extension.name
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
-                    // 只有用户勾选了才去开隐私浏览权限；失败不影响安装本身
-                    if (installed != null && allowPrivate) {
-                        viewModel.setExtensionPrivateBrowsing(installed, true) { }
+                    if (extension != null) {
+                        installed = installed.filterNot { it.id == extension.id } + extension
+                        if (allowPrivate && !extension.metaData.allowedInPrivateBrowsing) {
+                            enablePrivateBrowsing(extension)
+                        }
+                        refresh()
                     }
-                    if (installed != null) refresh()
                 }
             }
         )
@@ -2728,6 +2770,7 @@ private fun RecommendedExtensionRow(
     iconUrl: String?,
     installed: Boolean,
     installing: Boolean,
+    canAdd: Boolean,
     onAdd: () -> Unit
 ) {
     Card(
@@ -2766,7 +2809,7 @@ private fun RecommendedExtensionRow(
             Column(Modifier.weight(1f)) {
                 Text(extension.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    extension.summary,
+                    stringResource(extension.summaryRes),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -2783,7 +2826,7 @@ private fun RecommendedExtensionRow(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary
                 )
-                else -> IconButton(onClick = onAdd, modifier = Modifier.size(36.dp)) {
+                else -> IconButton(onClick = onAdd, enabled = canAdd, modifier = Modifier.size(36.dp)) {
                     Icon(
                         Icons.Default.Add,
                         stringResource(R.string.extensions_add_title),
@@ -2810,7 +2853,6 @@ private fun ExtensionInstallSheet(
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
     // 默认不勾选：隐私浏览不留痕迹，是否让扩展看到这些页面由用户自己决定
     var allowPrivate by remember { mutableStateOf(false) }
     ModalBottomSheet(
@@ -2912,13 +2954,13 @@ private fun ExtensionInstallSheet(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = { scope.launch { runCatching { sheetState.hide() }; onCancel() } },
+                    onClick = onCancel,
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(stringResource(R.string.s071))
                 }
                 Button(
-                    onClick = { scope.launch { runCatching { sheetState.hide() }; onInstall(allowPrivate) } },
+                    onClick = { onInstall(allowPrivate) },
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(stringResource(R.string.install_button))

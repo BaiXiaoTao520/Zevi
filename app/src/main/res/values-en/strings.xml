@@ -106,6 +106,13 @@
     <string name="extensions_recommended">Recommended</string>
     <string name="extensions_loading">Loading…</string>
     <string name="extensions_empty_installed">No extensions installed yet</string>
+    <string name="extensions_summary_ublock">Blocks ads and trackers with low resource use and comprehensive filters</string>
+    <string name="extensions_summary_darkreader">Adds a dark theme to websites, with per-site controls</string>
+    <string name="extensions_summary_tampermonkey">Runs user scripts to add features to websites</string>
+    <string name="extensions_summary_bitwarden">Open source password manager that syncs across devices</string>
+    <string name="extensions_summary_immersive">Translates web pages with side-by-side bilingual text</string>
+    <string name="extensions_list_failed">Could not load installed extensions.</string>
+    <string name="extensions_private_failed">Could not enable private browsing access for %1$s.</string>
     <string name="extensions_badge_installed">Installed</string>
     <string name="extensions_uninstall">Uninstall</string>
     <string name="extensions_uninstall_failed">Failed to uninstall</string>

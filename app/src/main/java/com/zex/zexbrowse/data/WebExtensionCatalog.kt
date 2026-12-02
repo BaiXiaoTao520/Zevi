@@ -6,7 +6,8 @@
 
 package com.zex.zexbrowse.data
 
-import android.content.Context
+import androidx.annotation.StringRes
+import com.zex.zexbrowse.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -20,11 +21,13 @@ import java.util.concurrent.TimeUnit
  *
  * [slug] 是 addons.mozilla.org 上的扩展标识：图标从 AMO 接口取，
  * 安装地址用 AMO 的 latest.xpi 固定路径，始终指向该扩展的最新版本。
+ * [extensionId] 是 AMO 记录的 Gecko 扩展 ID（guid）。
  */
 data class CatalogExtension(
     val slug: String,
     val name: String,
-    val summary: String
+    @StringRes val summaryRes: Int,
+    val extensionId: String
 ) {
     /** AMO 固定下载路径：不需要跟随版本号变化 */
     val xpiUrl: String get() = "https://addons.mozilla.org/firefox/downloads/latest/$slug/latest.xpi"
@@ -34,11 +37,11 @@ data class CatalogExtension(
 }
 
 val recommendedExtensions: List<CatalogExtension> = listOf(
-    CatalogExtension("ublock-origin", "uBlock Origin", "拦截广告与追踪脚本，占用低、规则全"),
-    CatalogExtension("darkreader", "Dark Reader", "为任意网页生成深色主题，可逐站开关"),
-    CatalogExtension("tampermonkey", "Tampermonkey", "运行用户脚本，给网页加功能"),
-    CatalogExtension("bitwarden-password-manager", "Bitwarden", "开源密码管理器，跨设备同步"),
-    CatalogExtension("immersive-translate", "沉浸式翻译", "双语对照翻译网页内容")
+    CatalogExtension("ublock-origin", "uBlock Origin", R.string.extensions_summary_ublock, "uBlock0@raymondhill.net"),
+    CatalogExtension("darkreader", "Dark Reader", R.string.extensions_summary_darkreader, "addon@darkreader.org"),
+    CatalogExtension("tampermonkey", "Tampermonkey", R.string.extensions_summary_tampermonkey, "firefox@tampermonkey.net"),
+    CatalogExtension("bitwarden-password-manager", "Bitwarden", R.string.extensions_summary_bitwarden, "{446900e4-71c2-419f-a6a7-df9c091e268b}"),
+    CatalogExtension("immersive-translate", "沉浸式翻译", R.string.extensions_summary_immersive, "{5efceaa7-f3a2-4e59-a54b-85319448e305}")
 )
 
 /**
@@ -73,8 +76,8 @@ object AmoIcons {
  * 安装前先落一份到本地：一来能确认地址真的可达、能拿到体积给用户看，
  * 二来用户取消时可以直接删掉这个临时文件，不留残包。
  */
-suspend fun downloadExtensionPackage(context: Context, url: String): File? = withContext(Dispatchers.IO) {
-    runCatching {
+suspend fun downloadExtensionPackage(file: File, url: String): File? = withContext(Dispatchers.IO) {
+    val completed = runCatching {
         val client = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
@@ -83,9 +86,10 @@ suspend fun downloadExtensionPackage(context: Context, url: String): File? = wit
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) return@use null
             val body = response.body ?: return@use null
-            val file = File(context.cacheDir, "ext_${System.currentTimeMillis()}.xpi")
             file.outputStream().use { output -> body.byteStream().copyTo(output) }
             file
         }
     }.getOrNull()
+    if (completed == null) file.delete()
+    completed
 }
