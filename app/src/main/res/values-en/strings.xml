@@ -111,6 +111,8 @@
     <string name="extensions_add_title">Add extension</string>
     <string name="extensions_source">Source: %1$s</string>
     <string name="extensions_size">Size: %1$s</string>
+    <string name="extensions_allow_private">Allow in private browsing</string>
+    <string name="extensions_allow_private_desc">When enabled, this extension also runs in private tabs</string>
     <string name="extensions_risk">Extensions can read and modify the pages you visit, and may access your signed-in sessions. Only install extensions from sources you trust, and review the permissions they request.</string>
     <string name="extensions_installed_ok">%1$s installed</string>
     <string name="extensions_install_failed">%1$s failed to install</string>

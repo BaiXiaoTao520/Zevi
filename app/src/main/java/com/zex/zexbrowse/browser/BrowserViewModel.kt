@@ -1478,10 +1478,24 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }.onFailure { onResult(emptyList()) }
     }
 
-    /** 从 AMO 地址安装扩展；成功与否都通过回调报告 */
-    fun installExtension(url: String, onResult: (Boolean) -> Unit) {
+    /** 从 AMO 地址安装扩展；回调带回安装好的扩展，失败时为 null */
+    fun installExtension(url: String, onResult: (WebExtension?) -> Unit) {
         runCatching {
-            runtime.webExtensionController.install(url).accept({ onResult(true) }, { onResult(false) })
+            runtime.webExtensionController.install(url).accept({ extension -> onResult(extension) }, { onResult(null) })
+        }.onFailure { onResult(null) }
+    }
+
+    /**
+     * 是否允许扩展在隐私浏览中运行。
+     *
+     * 默认关闭：扩展能看到页面内容，隐私标签页的意义就是不留痕迹，
+     * 所以由用户在安装时自己决定，不替用户默认打开。
+     */
+    fun setExtensionPrivateBrowsing(extension: WebExtension, allowed: Boolean, onResult: (Boolean) -> Unit) {
+        runCatching {
+            runtime.webExtensionController
+                .setAllowedInPrivateBrowsing(extension, allowed)
+                .accept({ onResult(true) }, { onResult(false) })
         }.onFailure { onResult(false) }
     }
 

@@ -1786,6 +1786,7 @@ private fun PageContent(
             onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
+            onExtensions = { navigate(Page.EXTENSIONS) },
             onSettings = { navigate(Page.SETTINGS) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
@@ -2626,19 +2627,23 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 item.file?.delete()
                 pending = null
             },
-            onInstall = {
-                viewModel.installExtension(item.extension.xpiUrl) { ok ->
+            onInstall = { allowPrivate ->
+                viewModel.installExtension(item.extension.xpiUrl) { installed ->
                     item.file?.delete()
                     pending = null
                     Toast.makeText(
                         context,
                         context.getString(
-                            if (ok) R.string.extensions_installed_ok else R.string.extensions_install_failed,
+                            if (installed != null) R.string.extensions_installed_ok else R.string.extensions_install_failed,
                             item.extension.name
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
-                    if (ok) refresh()
+                    // 只有用户勾选了才去开隐私浏览权限；失败不影响安装本身
+                    if (installed != null && allowPrivate) {
+                        viewModel.setExtensionPrivateBrowsing(installed, true) { }
+                    }
+                    if (installed != null) refresh()
                 }
             }
         )
@@ -2786,11 +2791,13 @@ private fun RecommendedExtensionRow(
 private fun ExtensionInstallSheet(
     pending: PendingExtensionInstall,
     onCancel: () -> Unit,
-    onInstall: () -> Unit
+    onInstall: (allowPrivateBrowsing: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
+    // 默认不勾选：隐私浏览不留痕迹，是否让扩展看到这些页面由用户自己决定
+    var allowPrivate by remember { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onCancel,
         sheetState = sheetState,
@@ -2843,6 +2850,24 @@ private fun ExtensionInstallSheet(
                     )
                 }
             }
+            // 可选设置：默认关闭，勾选后才允许扩展在隐私标签页里运行
+            Row(
+                Modifier.fillMaxWidth()
+                    .toggleable(value = allowPrivate, role = Role.Checkbox, onValueChange = { allowPrivate = it })
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Checkbox(checked = allowPrivate, onCheckedChange = null)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.extensions_allow_private), style = MaterialTheme.typography.bodyMedium)
+                    Text(
+                        stringResource(R.string.extensions_allow_private_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.large,
@@ -2865,7 +2890,7 @@ private fun ExtensionInstallSheet(
                     Text(stringResource(R.string.s071))
                 }
                 Button(
-                    onClick = { scope.launch { runCatching { sheetState.hide() }; onInstall() } },
+                    onClick = { scope.launch { runCatching { sheetState.hide() }; onInstall(allowPrivate) } },
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(stringResource(R.string.install_button))
