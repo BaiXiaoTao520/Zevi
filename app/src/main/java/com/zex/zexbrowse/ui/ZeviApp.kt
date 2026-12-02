@@ -5067,6 +5067,8 @@ private fun BrowserToolboxSheet(
     onDownloads: () -> Unit,
     onExtensions: () -> Unit,
     onSettings: () -> Unit,
+    extensionActions: List<Pair<String, WebExtension.Action>>,
+    onExtensionAction: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -5109,6 +5111,17 @@ private fun BrowserToolboxSheet(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                // 扩展工具栏按钮：GeckoView 把 browserAction 状态推给应用，
+                // 这里渲染成卡片，点击调 action.click() 才算真正接上扩展
+                extensionActions.forEach { (id, action) ->
+                    ToolboxCard(
+                        label = action.title?.takeIf { it.isNotBlank() } ?: id,
+                        icon = Icons.Rounded.Extension,
+                        modifier = Modifier.weight(1f),
+                        badge = action.badgeText?.takeIf { it.isNotBlank() },
+                        onClick = { run { onExtensionAction(id) } }
+                    )
+                }
                 ToolboxCard(stringResource(R.string.s113), Icons.Default.Add, Modifier.weight(1f)) { run(onNewTab) }
                 ToolboxCard(stringResource(R.string.s114), Icons.Default.Tab, Modifier.weight(1f), badge = tabCount.toString()) { run(onTabs) }
                 ToolboxCard(stringResource(R.string.s116), Icons.Default.Computer, Modifier.weight(1f), badge = if (desktopMode) "✓" else null) { run(onToggleDesktop) }
@@ -5310,6 +5323,11 @@ private fun BrowserScreen(
     var showToolbox by remember { mutableStateOf(false) }
     // 工具箱里的「扩展管理」：先收起工具箱，再单独弹出已安装扩展列表
     var showExtensionSheet by remember { mutableStateOf(false) }
+    // 已安装扩展的工具栏动作；enabled == false 的（pageAction 未 show）不显示
+    val extensionActions by viewModel.extensionActions.collectAsState()
+    val visibleExtensionActions = remember(extensionActions) {
+        extensionActions.filterValues { it.enabled != false }.toList()
+    }
     val riskySiteWarnings by viewModel.riskySiteWarnings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -5748,6 +5766,8 @@ private fun BrowserScreen(
             onDownloads = onDownloads,
             onExtensions = { showExtensionSheet = true },
             onSettings = onSettings,
+            extensionActions = visibleExtensionActions,
+            onExtensionAction = { id -> viewModel.clickExtensionAction(id) },
             onDismiss = { showToolbox = false }
         )
     }

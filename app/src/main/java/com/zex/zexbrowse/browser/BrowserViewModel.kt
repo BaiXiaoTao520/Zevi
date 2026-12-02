@@ -1496,6 +1496,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 // 出现在扩展列表里会让用户以为是可以自行卸载的第三方扩展。
                 // 除了按 id 精确匹配，再按 zex- 前缀兜一层，以后新增内置扩展不会被漏掉。
                 val extensions = list?.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") }
+                if (extensions != null) attachActionDelegates(extensions)
                 onResult(if (extensions == null) listFailure(null) else Result.success(extensions))
             }, { onResult(listFailure(it)) })
         }.onFailure { onResult(listFailure(it)) }
@@ -1508,6 +1509,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         allowPrivate: Boolean,
         onResult: (WebExtension?) -> Unit
     ) = installExtensionPackage(file, expectedId, allowPrivate, onResult)
+
+    /**
+     * 已安装扩展的工具栏动作（browserAction / pageAction）。
+     *
+     * GeckoView 把按钮状态通过 [WebExtension.ActionDelegate] 推上来，
+     * 应用要自己渲染按钮、自己调 [WebExtension.Action.click] 才算真的接上；
+     * 不接的话日志里就是一句 `No listener for GeckoView:BrowserAction:Update`。
+     */
+    private val _extensionActions = MutableStateFlow<Map<String, WebExtension.Action>>(emptyMap())
+    val extensionActions: StateFlow<Map<String, WebExtension.Action>> = _extensionActions
+
+    /** 给每个扩展挂上动作委托，状态变化时同步到 [extensionActions] */
+    private fun attachActionDelegates(extensions: List<WebExtension>) {
+        extensions.forEach { extension ->
+            runCatching {
+                extension.setActionDelegate(object : WebExtension.ActionDelegate {
+                    override fun onBrowserAction(
+                        extension: WebExtension,
+                        session: GeckoSession?,
+                        action: WebExtension.Action
+                    ) {
+                        _extensionActions.value = _extensionActions.value + (extension.id to action)
+                    }
+
+                    override fun onPageAction(
+                        extension: WebExtension,
+                        session: GeckoSession?,
+                        action: WebExtension.Action
+                    ) {
+                        _extensionActions.value = _extensionActions.value + (extension.id to action)
+                    }
+                })
+            }
+        }
+    }
+
+    /** 用户点了工具栏上的扩展按钮 */
+    fun clickExtensionAction(id: String) {
+        runCatching { _extensionActions.value[id]?.click() }
+    }
 
     /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
     var onExtensionInstallRequest: (String) -> Unit = {}
