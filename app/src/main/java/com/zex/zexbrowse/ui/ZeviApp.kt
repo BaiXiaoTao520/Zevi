@@ -265,7 +265,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.window.Dialog
 import com.zex.zexbrowse.AppLocale
 import com.zex.zexbrowse.CrashReporter
 import com.zex.zexbrowse.PromotedNotification
@@ -1053,16 +1052,23 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
     val extensionPopup by browserViewModel.extensionPopup.collectAsState()
+    // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
+    // 顶部留出拖动手柄的位置，避免误触把面板拖掉
     extensionPopup?.let { session ->
-        Dialog(onDismissRequest = browserViewModel::dismissExtensionPopup) {
+        val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = browserViewModel::dismissExtensionPopup,
+            sheetState = popupSheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
             key(session) {
-                Surface(shape = MaterialTheme.shapes.large) {
-                    AndroidView(
-                        factory = { GeckoView(it).apply { setSession(session) } },
-                        modifier = Modifier.fillMaxWidth().height(440.dp),
-                        onRelease = { it.releaseSession() }
-                    )
-                }
+                AndroidView(
+                    factory = { GeckoView(it).apply { setSession(session) } },
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
+                    onRelease = { it.releaseSession() }
+                )
             }
         }
     }
@@ -2529,6 +2535,7 @@ private data class PendingExtensionInstall(
 @Composable
 private fun ExtensionQuickSheet(
     viewModel: BrowserViewModel,
+    onOpenPopup: (String) -> Unit,
     onDetail: (String) -> Unit,
     onManageAll: () -> Unit,
     onDismiss: () -> Unit
@@ -2595,9 +2602,8 @@ private fun ExtensionQuickSheet(
                         Row(
                             Modifier.weight(1f)
                                 .clip(MaterialTheme.shapes.small)
-                                // 点行进专属设置页：扩展自己的配置页从那里再进，
-                                // 避免在浏览页里直接打开一个 moz-extension 页面
-                                .clickable { run { onDetail(extension.id) } }
+                                // 点行打开扩展自己的面板；齿轮才进权限/设置页
+                                .clickable { run { onOpenPopup(extension.id) } }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -5859,6 +5865,10 @@ private fun BrowserScreen(
     if (showExtensionSheet) {
         ExtensionQuickSheet(
             viewModel = viewModel,
+            onOpenPopup = { id ->
+                showExtensionSheet = false
+                viewModel.clickExtensionAction(id)
+            },
             onDetail = { id ->
                 showExtensionSheet = false
                 onExtensionDetail(id)
