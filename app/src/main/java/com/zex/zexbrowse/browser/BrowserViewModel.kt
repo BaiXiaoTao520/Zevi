@@ -1685,7 +1685,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val popup = GeckoSession(settings.build())
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
-                if (_extensionPopup.value === session) dismissExtensionPopup()
+                dismissExtensionPopup(session)
             }
         }
         popup.open(runtime)
@@ -1694,8 +1694,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return GeckoResult.fromValue(popup)
     }
 
-    fun dismissExtensionPopup() {
+    fun dismissExtensionPopup(expectedSession: GeckoSession? = _extensionPopup.value) {
         val popup = _extensionPopup.value
+        if (popup !== expectedSession) return
         _extensionPopup.value = null
         popupExtensionId = null
         popup?.close()
