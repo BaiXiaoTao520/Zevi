@@ -97,7 +97,7 @@
     <string name="update_beta_download">瀏覽器下載</string>
     <string name="home_menu_title">更多</string>
     <string name="home_menu_extensions">擴充套件管理</string>
-    <string name="home_menu_extensions_desc">新增與管理瀏覽器擴充套件，與 Firefox 同一套機制</string>
+    <string name="home_menu_extensions_desc">瀏覽器擴充套件管理仍在開發中</string>
     <string name="home_menu_extensions_coming">擴充套件管理正在適配中，敬請期待</string>
     <string name="home_menu_tabs">分頁管理</string>
     <string name="home_menu_history">瀏覽記錄</string>

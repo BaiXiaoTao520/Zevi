@@ -97,7 +97,7 @@
     <string name="update_beta_download">Download in browser</string>
     <string name="home_menu_title">More</string>
     <string name="home_menu_extensions">Extensions</string>
-    <string name="home_menu_extensions_desc">Add and manage browser extensions, same mechanism as Firefox</string>
+    <string name="home_menu_extensions_desc">Browser extension management is still in development</string>
     <string name="home_menu_extensions_coming">Extension support is in development</string>
     <string name="home_menu_tabs">Tabs</string>
     <string name="home_menu_history">History</string>

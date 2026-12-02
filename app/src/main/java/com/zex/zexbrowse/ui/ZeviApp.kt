@@ -2110,6 +2110,14 @@ private fun HomeMenuSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val run: (() -> Unit) -> Unit = { action ->
+        scope.launch {
+            sheetState.hide()
+            onDismiss()
+            action()
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -2118,7 +2126,10 @@ private fun HomeMenuSheet(
         dragHandle = { BottomSheetDefaults.DragHandle() }
     ) {
         Column(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 24.dp),
+            Modifier.fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             HomeMenuRow(
@@ -2126,23 +2137,23 @@ private fun HomeMenuSheet(
                 title = stringResource(R.string.home_menu_extensions),
                 subtitle = stringResource(R.string.home_menu_extensions_desc),
                 badge = "Beta",
-                onClick = onExtensions
+                onClick = { run(onExtensions) }
             )
             HomeMenuRow(
                 icon = Icons.Default.Tab,
                 title = stringResource(R.string.home_menu_tabs),
                 badge = tabCount.takeIf { it > 0 }?.toString(),
-                onClick = onTabs
+                onClick = { run(onTabs) }
             )
             HomeMenuRow(
                 icon = Icons.Default.History,
                 title = stringResource(R.string.home_menu_history),
-                onClick = onHistory
+                onClick = { run(onHistory) }
             )
             HomeMenuRow(
                 icon = Icons.Default.Settings,
                 title = stringResource(R.string.home_menu_settings),
-                onClick = onSettings
+                onClick = { run(onSettings) }
             )
         }
     }
@@ -2447,7 +2458,6 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
         val menuContext = LocalContext.current
         HomeMenuSheet(
             onExtensions = {
-                showMenu = false
                 // 扩展管理还在适配中：先给出明确反馈，不做成点了没反应的死入口
                 Toast.makeText(
                     menuContext,
@@ -2455,19 +2465,10 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
                     Toast.LENGTH_SHORT
                 ).show()
             },
-            onTabs = {
-                showMenu = false
-                onTabs()
-            },
+            onTabs = onTabs,
             tabCount = tabCount,
-            onHistory = {
-                showMenu = false
-                onHistory()
-            },
-            onSettings = {
-                showMenu = false
-                onSettings()
-            },
+            onHistory = onHistory,
+            onSettings = onSettings,
             onDismiss = { showMenu = false }
         )
     }
