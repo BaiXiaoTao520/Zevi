@@ -300,6 +300,11 @@ import com.zex.zexbrowse.util.DebugInfo
 import com.zex.zexbrowse.util.DebugSettingsSnapshot
 import com.zex.zexbrowse.util.DebugUnlock
 import com.zex.zexbrowse.util.RootInstaller
+import com.zex.zexbrowse.data.AmoIcons
+import com.zex.zexbrowse.data.CatalogExtension
+import com.zex.zexbrowse.data.downloadExtensionPackage
+import com.zex.zexbrowse.data.recommendedExtensions
+import org.mozilla.geckoview.WebExtension
 import com.zex.zexbrowse.download.DownloadManager
 import com.zex.zexbrowse.data.SecurityScanner
 import com.zex.zexbrowse.download.UpdateDownloadResult
@@ -326,7 +331,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
+enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, EXTENSIONS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
 
 data class QuickSite(val title: String, val url: String, val icon: String)
 
@@ -1747,6 +1752,7 @@ private fun PageContent(
             },
             onHistory = { navigate(Page.HISTORY) },
             onSettings = { navigate(Page.SETTINGS) },
+            onExtensions = { navigate(Page.EXTENSIONS) },
             onAppRecommendations = { navigate(Page.APP_RECOMMENDATIONS) },
             // 首页头部标签按钮：显示当前普通标签数量，点击进入标签管理
             tabCount = browserViewModel.tabs.collectAsState().value.count { !it.incognito },
@@ -1803,6 +1809,7 @@ private fun PageContent(
                 if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
         )
+        Page.EXTENSIONS -> ExtensionsScreen(viewModel = browserViewModel, onBack = goBack)
         Page.SETTINGS -> SettingsScreen(
             settings = settings,
             isDefaultBrowser = isDefaultBrowser,
@@ -2255,7 +2262,7 @@ private fun ClockText() {
  * @param onTabs 从首页进入标签管理
  */
 @Composable
-private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, onRemoveSearchHistory: (String) -> Unit, setQuickSites: (String) -> Unit, onOpen: (String) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit, onAppRecommendations: () -> Unit, tabCount: Int = 0, onTabs: () -> Unit = {}) {
+private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, onRemoveSearchHistory: (String) -> Unit, setQuickSites: (String) -> Unit, onOpen: (String) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit, onExtensions: () -> Unit, onAppRecommendations: () -> Unit, tabCount: Int = 0, onTabs: () -> Unit = {}) {
     // 首页可能复用无痕标签；输入内容不能写入 Activity 的 savedInstanceState。
     var query by remember { mutableStateOf("") }
     val bookmarks = remember(settings.quickSites) { decodeBookmarks(settings.quickSites) }
@@ -2455,22 +2462,515 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
     }
 
     if (showMenu) {
-        val menuContext = LocalContext.current
         HomeMenuSheet(
-            onExtensions = {
-                // 扩展管理还在适配中：先给出明确反馈，不做成点了没反应的死入口
-                Toast.makeText(
-                    menuContext,
-                    menuContext.getString(R.string.home_menu_extensions_coming),
-                    Toast.LENGTH_SHORT
-                ).show()
-            },
+            onExtensions = onExtensions,
             onTabs = onTabs,
             tabCount = tabCount,
             onHistory = onHistory,
             onSettings = onSettings,
             onDismiss = { showMenu = false }
         )
+    }
+}
+
+/** 待确认安装的扩展：扩展包已经落到本地缓存，取消时直接删掉 */
+private data class PendingExtensionInstall(
+    val extension: CatalogExtension,
+    val file: File,
+    val sizeBytes: Long
+)
+
+/**
+ * 扩展管理页。
+ *
+ * 两个分区：已安装（可启停、可卸载）与热门推荐（一键安装）。
+ * 安装走 GeckoView 的 WebExtensionController，扩展包来自 addons.mozilla.org，
+ * 安装前先落一份到缓存：既确认地址可达，也让「取消」有实体的东西可删。
+ */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var installed by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var icons by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var listFailed by remember { mutableStateOf(false) }
+    var privateAccessFailures by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var installingSlug by remember { mutableStateOf<String?>(null) }
+    var pending by remember { mutableStateOf<PendingExtensionInstall?>(null) }
+    var latestRefresh by remember { mutableStateOf(0L) }
+    val changedSinceRefresh = remember { mutableSetOf<String>() }
+
+    DisposableEffect(Unit) {
+        onDispose { pending?.file?.delete() }
+    }
+
+    val refresh: () -> Unit = {
+        val request = ++latestRefresh
+        changedSinceRefresh.clear()
+        viewModel.loadInstalledExtensions { result ->
+            // Installs and uninstalls start a new refresh, superseding older snapshots.
+            if (request != latestRefresh) return@loadInstalledExtensions
+            result.onSuccess { refreshed ->
+                // Keep local changes that completed after this list request began.
+                val merged = refreshed.associateByTo(linkedMapOf()) { it.id }
+                val currentById = installed.associateBy { it.id }
+                for (id in changedSinceRefresh) {
+                    val current = currentById[id]
+                    if (current == null) merged.remove(id) else merged[id] = current
+                }
+                installed = merged.values.toList()
+            }
+            listFailed = result.isFailure
+            loading = false
+        }
+    }
+    val enablePrivateBrowsing: (WebExtension) -> Unit = { extension ->
+        viewModel.setExtensionPrivateBrowsing(extension, true) { ok ->
+            privateAccessFailures = if (ok) {
+                privateAccessFailures - extension.id
+            } else {
+                privateAccessFailures + extension.id
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refresh()
+        // 图标按 slug 从 AMO 取，取不到就用占位图标，不写死地址
+        recommendedExtensions.forEach { ext ->
+            AmoIcons.iconUrl(ext.slug)?.let { url -> icons = icons + (ext.slug to url) }
+        }
+    }
+
+    val installedIds = installed.map { it.id }.toSet()
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(R.string.extensions_title)) },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.s063)) }
+            }
+        )
+    }) { padding ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 顶部说明：扩展来自第三方作者，出问题需要用户自行承担
+            item {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        stringResource(R.string.extensions_disclaimer),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(14.dp)
+                    )
+                }
+            }
+            item { SectionHeader(stringResource(R.string.extensions_installed)) }
+            if (listFailed) {
+                item {
+                    Text(stringResource(R.string.extensions_list_failed))
+                    TextButton(onClick = refresh) { Text(stringResource(R.string.recommend_retry)) }
+                }
+            }
+            if (loading) {
+                item {
+                    Text(
+                        stringResource(R.string.extensions_loading),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else if (installed.isEmpty() && !listFailed) {
+                item {
+                    Text(
+                        stringResource(R.string.extensions_empty_installed),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                items(installed, key = { it.id }) { ext ->
+                    InstalledExtensionRow(
+                        name = ext.metaData.name ?: ext.id,
+                        version = ext.metaData.version ?: "",
+                        enabled = ext.metaData.enabled,
+                        onToggle = { want ->
+                            viewModel.setExtensionEnabled(ext, want) { updated ->
+                                if (updated != null) {
+                                    changedSinceRefresh.add(updated.id)
+                                    installed = installed.map { if (it.id == updated.id) updated else it }
+                                } else {
+                                    Toast.makeText(context, context.getString(R.string.extensions_toggle_failed), Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        onUninstall = {
+                            viewModel.uninstallExtension(ext) { ok ->
+                                Toast.makeText(
+                                    context,
+                                    context.getString(if (ok) R.string.extensions_removed else R.string.extensions_uninstall_failed),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                if (ok) {
+                                    installed = installed.filterNot { it.id == ext.id }
+                                    privateAccessFailures = privateAccessFailures - ext.id
+                                    refresh()
+                                }
+                            }
+                        }
+                    )
+                    if (ext.id in privateAccessFailures) {
+                        Text(
+                            stringResource(R.string.extensions_private_failed, ext.metaData.name ?: ext.id),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        TextButton(onClick = { enablePrivateBrowsing(ext) }) {
+                            Text(stringResource(R.string.recommend_retry))
+                        }
+                    }
+                }
+            }
+
+            item { SectionHeader(stringResource(R.string.extensions_recommended)) }
+            items(recommendedExtensions, key = { it.slug }) { ext ->
+                RecommendedExtensionRow(
+                    extension = ext,
+                    iconUrl = icons[ext.slug],
+                    installed = ext.extensionId in installedIds,
+                    installing = installingSlug == ext.slug,
+                    canAdd = !loading && !listFailed && installingSlug == null && pending == null,
+                    onAdd = {
+                        if (installingSlug == null && pending == null) {
+                            installingSlug = ext.slug
+                            scope.launch {
+                                var ownedFile: File? = null
+                                try {
+                                    ownedFile = runCatching { File.createTempFile("ext_", ".xpi", context.cacheDir) }.getOrNull()
+                                    val file = ownedFile?.let { downloadExtensionPackage(it, ext.xpiUrl) }
+                                    delay(300)
+                                    if (file == null) {
+                                        Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        pending = PendingExtensionInstall(ext, file, file.length())
+                                        ownedFile = null
+                                    }
+                                } finally {
+                                    ownedFile?.delete()
+                                    installingSlug = null
+                                }
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    pending?.let { item ->
+        ExtensionInstallSheet(
+            pending = item,
+            onCancel = {
+                if (pending === item) {
+                    item.file.delete()
+                    pending = null
+                }
+            },
+            onInstall = install@{ allowPrivate ->
+                if (pending !== item) return@install
+                pending = null
+                installingSlug = item.extension.slug
+                viewModel.installExtension(item.file, item.extension.extensionId, allowPrivate) { extension ->
+                    installingSlug = null
+                    Toast.makeText(
+                        context,
+                        context.getString(
+                            if (extension != null) R.string.extensions_installed_ok else R.string.extensions_install_failed,
+                            item.extension.name
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    if (extension != null) {
+                        installed = installed.filterNot { it.id == extension.id } + extension
+                        if (allowPrivate && !extension.metaData.allowedInPrivateBrowsing) {
+                            enablePrivateBrowsing(extension)
+                        }
+                        refresh()
+                    }
+                }
+            }
+        )
+    }
+}
+
+/** 已安装扩展行：名称 + 版本 + 启停开关 + 卸载 */
+@Composable
+private fun InstalledExtensionRow(
+    name: String,
+    version: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onUninstall: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(36.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = MaterialTheme.shapes.small
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        Icons.Rounded.Extension,
+                        null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (version.isNotBlank()) {
+                    Text(
+                        version,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Switch(checked = enabled, onCheckedChange = onToggle)
+            IconButton(onClick = onUninstall, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    Icons.Default.Delete,
+                    stringResource(R.string.extensions_uninstall),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+/** 推荐扩展行：真实图标 + 名称 + 简介 + 右侧安装按钮 */
+@Composable
+private fun RecommendedExtensionRow(
+    extension: CatalogExtension,
+    iconUrl: String?,
+    installed: Boolean,
+    installing: Boolean,
+    canAdd: Boolean,
+    onAdd: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (iconUrl != null) {
+                AsyncImage(
+                    model = iconUrl,
+                    contentDescription = extension.name,
+                    modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.small),
+                    contentScale = ContentScale.Crop
+                )
+            } else {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Extension,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(extension.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    stringResource(extension.summaryRes),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            when {
+                installing -> CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp
+                )
+                installed -> Text(
+                    stringResource(R.string.extensions_badge_installed),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                else -> IconButton(onClick = onAdd, enabled = canAdd, modifier = Modifier.size(36.dp)) {
+                    Icon(
+                        Icons.Default.Add,
+                        stringResource(R.string.extensions_add_title),
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 扩展安装确认面板。
+ *
+ * 点面板外任意位置等于取消：直接收起并把已下载的扩展包删掉。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExtensionInstallSheet(
+    pending: PendingExtensionInstall,
+    onCancel: () -> Unit,
+    onInstall: (allowPrivateBrowsing: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    // 默认不勾选：隐私浏览不留痕迹，是否让扩展看到这些页面由用户自己决定
+    var allowPrivate by remember { mutableStateOf(false) }
+    ModalBottomSheet(
+        onDismissRequest = onCancel,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Extension,
+                            null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    stringResource(R.string.extensions_add_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            // 中间内容独立滚动：风险说明较长时能完整读到，
+            // 底部的取消/安装按钮固定在面板底部，不会被文字挤出屏幕
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Column(
+                        Modifier.fillMaxWidth().padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(pending.extension.name, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            stringResource(R.string.extensions_source, "addons.mozilla.org"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            stringResource(R.string.extensions_size, formatBytes(context, pending.sizeBytes)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                // 可选设置：默认关闭，勾选后才允许扩展在隐私标签页里运行
+                Row(
+                    Modifier.fillMaxWidth()
+                        .toggleable(value = allowPrivate, role = Role.Checkbox, onValueChange = { allowPrivate = it })
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = allowPrivate, onCheckedChange = null)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            stringResource(R.string.extensions_allow_private),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            stringResource(R.string.extensions_allow_private_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)
+                ) {
+                    Text(
+                        stringResource(R.string.extensions_risk),
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().padding(14.dp)
+                    )
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onCancel,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.s071))
+                }
+                Button(
+                    onClick = { onInstall(allowPrivate) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(stringResource(R.string.install_button))
+                }
+            }
+        }
     }
 }
 

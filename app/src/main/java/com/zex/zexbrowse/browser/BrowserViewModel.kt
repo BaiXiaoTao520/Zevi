@@ -40,10 +40,13 @@ import org.mozilla.geckoview.GeckoRuntimeSettings
 import org.mozilla.geckoview.GeckoResult
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.GeckoSessionSettings
+import org.mozilla.geckoview.WebExtension
+import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebRequestError
 import org.mozilla.geckoview.WebResponse
 import org.mozilla.geckoview.StorageController
 import java.net.URLEncoder
+import java.io.File
 import java.io.InputStream
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -1449,6 +1452,109 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val result = downloadScheduler.clearInactiveFiles()
             withContext(Dispatchers.Main) { onComplete(result) }
         }
+    }
+
+    // ────────────────────────────────────────────────────────────────
+    // 扩展管理
+    //
+    // 走 GeckoView 的 WebExtensionController：安装/卸载/启停都由它执行，
+    // 安装源是 addons.mozilla.org 的 latest.xpi，Gecko 自己校验签名。
+    // 内置扩展（强制暗色、广告隐藏、假冒站点拦截）不在这里展示，避免被误删。
+    // ────────────────────────────────────────────────────────────────
+    private val builtInExtensionIds = setOf(
+        "zex-dark@zexbrowse",
+        "zex-adblock@zexbrowse",
+        "zex-compliance@zexbrowse"
+    )
+
+    /** 列出用户安装的扩展（不含内置扩展） */
+    fun loadInstalledExtensions(onResult: (Result<List<WebExtension>>) -> Unit) {
+        fun listFailure(cause: Throwable?) =
+            Result.failure<List<WebExtension>>(cause ?: IllegalStateException("GeckoView extension list failed"))
+
+        runCatching {
+            runtime.webExtensionController.list().accept({ list ->
+                // 内置扩展一律不暴露：强制暗色、广告隐藏、假冒站点拦截都是应用自己的功能，
+                // 出现在扩展列表里会让用户以为是可以自行卸载的第三方扩展。
+                // 除了按 id 精确匹配，再按 zex- 前缀兜一层，以后新增内置扩展不会被漏掉。
+                val extensions = list?.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") }
+                onResult(if (extensions == null) listFailure(null) else Result.success(extensions))
+            }, { onResult(listFailure(it)) })
+        }.onFailure { onResult(listFailure(it)) }
+    }
+
+    /** Takes ownership of the confirmed package until Gecko finishes installing it. */
+    fun installExtension(
+        file: File,
+        expectedId: String,
+        allowPrivate: Boolean,
+        onResult: (WebExtension?) -> Unit
+    ) {
+        val controller = runtime.webExtensionController
+        if (controller.promptDelegate != null) {
+            file.delete()
+            onResult(null)
+            return
+        }
+
+        // Gecko supplies the install source URI in the prompt. Consent applies to this package once.
+        val installUri = Uri.fromFile(file).toString()
+        var approved = false
+        fun finish(extension: WebExtension?) {
+            controller.setPromptDelegate(null)
+            file.delete()
+            onResult(extension)
+        }
+
+        runCatching {
+            controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+                override fun onInstallPromptRequest(
+                    extension: WebExtension,
+                    permissions: Array<String>,
+                    origins: Array<String>,
+                    dataCollectionPermissions: Array<String>
+                ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                    val allow = !approved && extension.id == expectedId && extension.location == installUri
+                    if (allow) approved = true
+                    return GeckoResult.fromValue(
+                        WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
+                    )
+                }
+            })
+            controller.install(installUri).accept({ finish(it) }, { finish(null) })
+        }.onFailure { finish(null) }
+    }
+
+    /**
+     * 是否允许扩展在隐私浏览中运行。
+     *
+     * 默认关闭：扩展能看到页面内容，隐私标签页的意义就是不留痕迹，
+     * 所以由用户在安装时自己决定，不替用户默认打开。
+     */
+    fun setExtensionPrivateBrowsing(extension: WebExtension, allowed: Boolean, onResult: (Boolean) -> Unit) {
+        runCatching {
+            runtime.webExtensionController
+                .setAllowedInPrivateBrowsing(extension, allowed)
+                .accept({ onResult(it?.metaData?.allowedInPrivateBrowsing == allowed) }, { onResult(false) })
+        }.onFailure { onResult(false) }
+    }
+
+    fun uninstallExtension(extension: WebExtension, onResult: (Boolean) -> Unit) {
+        runCatching {
+            runtime.webExtensionController.uninstall(extension).accept({ onResult(true) }, { onResult(false) })
+        }.onFailure { onResult(false) }
+    }
+
+    fun setExtensionEnabled(extension: WebExtension, enabled: Boolean, onResult: (WebExtension?) -> Unit) {
+        runCatching {
+            val controller = runtime.webExtensionController
+            val result = if (enabled) {
+                controller.enable(extension, WebExtensionController.EnableSource.APP)
+            } else {
+                controller.disable(extension, WebExtensionController.EnableSource.APP)
+            }
+            result.accept({ onResult(it) }, { onResult(null) })
+        }.onFailure { onResult(null) }
     }
 
     fun clearBrowserData(cookies: Boolean = true, cache: Boolean = true, history: Boolean = true, onComplete: (Boolean) -> Unit = {}) {
