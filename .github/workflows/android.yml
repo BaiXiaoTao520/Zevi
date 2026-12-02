@@ -78,6 +78,8 @@ jobs:
           VERSION_CODE=$(sed -n 's/^[[:space:]]*versionCode = \([0-9][0-9]*\)/\1/p' app/build.gradle.kts | head -n 1)
           test -n "$VERSION_NAME" && test -n "$VERSION_CODE" || { echo "无法从 app/build.gradle.kts 读取版本号"; exit 1; }
           echo "tag=v$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          # 产物命名要用裸版本号（不带 v 前缀）
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
 
       - name: 配置 SSH 标签签名环境
         env:
@@ -134,10 +136,19 @@ jobs:
           AFDIAN_TOKEN: ${{ secrets.AFDIAN_TOKEN }}
         run: ./gradlew assembleRelease --stacktrace
 
+      - name: 重命名产物
+        run: |
+          # 正式包按「Zevi-版本号-arm64-v8a.apk」命名：
+          # 用户下载后一眼能看出是什么版本、什么架构，不用再改名
+          cd app/build/outputs/apk/release
+          ARTIFACT="Zevi-${{ steps.version.outputs.name }}-arm64-v8a.apk"
+          cp app-release.apk "$ARTIFACT"
+          echo "产物名：$ARTIFACT"
+
       - name: 生成 APK SHA-256 校验文件
         run: |
           cd app/build/outputs/apk/release
-          sha256sum app-release.apk > SHA256SUMS.txt
+          sha256sum "Zevi-${{ steps.version.outputs.name }}-arm64-v8a.apk" > SHA256SUMS.txt
 
       - name: 顺带清理旧 Pre-release
         env:
@@ -202,7 +213,7 @@ jobs:
           name: ${{ steps.tag.outputs.name }}
           generate_release_notes: true
           files: |
-            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/Zevi-${{ steps.version.outputs.name }}-arm64-v8a.apk
             app/build/outputs/apk/release/SHA256SUMS.txt
 
       - name: Trigger MirrorChyanUploading
