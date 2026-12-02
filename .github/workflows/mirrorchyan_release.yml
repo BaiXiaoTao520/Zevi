@@ -23,14 +23,31 @@ jobs:
         include:
           - os: android
             arch: ''
-            filename: app-release.apk
     steps:
+      # 资产名带版本号（Zevi-<版本>-arm64-v8a.apk），不能再写死 app-release.apk。
+      # tag 为空时退回查询最新 release 的 tag，再据此拼出文件名。
+      - name: 计算资产文件名
+        id: artifact
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          TAG="$INPUT_TAG"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          fi
+          test -n "$TAG" || { echo "无法确定 release tag"; exit 1; }
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "filename=Zevi-$VERSION-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
+          echo "将上传：Zevi-$VERSION-arm64-v8a.apk"
+
       - uses: MirrorChyan/uploading-action@v1
         with:
           filetype: latest-release
-          filename: ${{ matrix.filename }}
+          filename: ${{ steps.artifact.outputs.filename }}
           mirrorchyan_rid: ZexBrowse
-          tag: ${{ inputs.tag }}
+          tag: ${{ steps.artifact.outputs.tag }}
 
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}
