@@ -302,6 +302,7 @@ import com.zex.zexbrowse.util.DebugUnlock
 import com.zex.zexbrowse.util.RootInstaller
 import com.zex.zexbrowse.data.AmoIcons
 import com.zex.zexbrowse.data.CatalogExtension
+import com.zex.zexbrowse.data.copyExtensionPackage
 import com.zex.zexbrowse.data.downloadExtensionPackage
 import com.zex.zexbrowse.data.recommendedExtensions
 import org.mozilla.geckoview.WebExtension
@@ -2830,6 +2831,30 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
 
     val installedIds = installed.map { it.id }.toSet()
 
+    // 从系统文件选择器挑一个 .xpi 安装。
+    // 不限定 MIME：部分文件管理器把 .xpi 报成 application/octet-stream，限定类型反而选不到。
+    val pickExtensionPackage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val file = copyExtensionPackage(context, uri)
+            if (file == null) {
+                Toast.makeText(context, context.getString(R.string.extensions_pick_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                pending = PendingExtensionInstall(
+                    // 本地包拿不到 slug 与扩展 id，名称先用文件名兜底
+                    extension = CatalogExtension(
+                        slug = "",
+                        name = file.name.substringBeforeLast('.'),
+                        summaryRes = R.string.extensions_add_title,
+                        extensionId = ""
+                    ),
+                    file = file,
+                    sizeBytes = file.length()
+                )
+            }
+        }
+    }
+
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.extensions_title)) },
@@ -2856,6 +2881,49 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.fillMaxWidth().padding(14.dp)
                     )
+                }
+            }
+            item {
+                Card(
+                    onClick = { pickExtensionPackage.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            modifier = Modifier.size(36.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            shape = MaterialTheme.shapes.small
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Default.Add,
+                                    null,
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.extensions_add_custom), style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                stringResource(R.string.extensions_add_custom_desc),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            Icons.Default.KeyboardArrowRight,
+                            null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
             }
             item { SectionHeader(stringResource(R.string.extensions_installed)) }
@@ -2972,7 +3040,13 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                 if (pending !== item) return@install
                 pending = null
                 installingSlug = item.extension.slug
-                viewModel.installExtension(item.file, item.extension.extensionId, allowPrivate) { extension ->
+                // 目录里的扩展有明确 id 可校验；本地挑选的包没有 id，走不校验 id 的路径
+                val install: ((WebExtension?) -> Unit) -> Unit = if (item.extension.extensionId.isBlank()) {
+                    { callback -> viewModel.installExtensionFromUrl(item.file, allowPrivate, callback) }
+                } else {
+                    { callback -> viewModel.installExtension(item.file, item.extension.extensionId, allowPrivate, callback) }
+                }
+                install { extension ->
                     installingSlug = null
                     Toast.makeText(
                         context,
