@@ -159,9 +159,17 @@ class DownloadScheduler(private val context: Context) {
         if (target != null) withContext(Dispatchers.IO) { deleteTarget(target) }
     }
 
+    /**
+     * 删除一条下载记录。
+     *
+     * 必须先取消后台任务：WorkManager 里的任务和界面上的记录是两条独立的线，
+     * 只删数据库行的话 Worker 会继续下载——通知栏/流体云里还能看到它在跑，
+     * 而且记录没了，暂停按钮也失去了作用对象。
+     */
     suspend fun delete(id: String, uri: String, deleteFile: Boolean) {
-        if (deleteFile) withContext(Dispatchers.IO) { deleteTarget(Uri.parse(uri)) }
+        workManager.cancelAllWorkByTag(id)
         database.downloadDao().delete(id)
+        if (deleteFile) withContext(Dispatchers.IO) { deleteTarget(Uri.parse(uri)) }
     }
 
     /**
