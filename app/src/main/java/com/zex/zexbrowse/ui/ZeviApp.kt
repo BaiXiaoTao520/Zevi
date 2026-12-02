@@ -2893,6 +2893,10 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> U
 
     val installedIds = installed.map { it.id }.toSet()
 
+    // 扩展动作（browserAction）里的徽标数字：工具箱按钮上有，
+    // 管理页这里也显示一份，两个入口看到的状态保持一致
+    val extensionActions by viewModel.extensionActions.collectAsState()
+
     // 从系统文件选择器挑一个 .xpi 安装。
     // 不限定 MIME：部分文件管理器把 .xpi 报成 application/octet-stream，限定类型反而选不到。
     val pickExtensionPackage = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -3034,6 +3038,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> U
                         iconUrl = recommendedExtensions
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
+                        badge = extensionActions[ext.id]?.badgeText?.takeIf { it.isNotBlank() },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
@@ -3164,6 +3169,7 @@ private fun InstalledExtensionRow(
     version: String,
     enabled: Boolean,
     iconUrl: String?,
+    badge: String?,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -3202,7 +3208,27 @@ private fun InstalledExtensionRow(
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (badge != null) {
+                        Spacer(Modifier.width(6.dp))
+                        // 红点数字：与扩展自己在工具栏上的徽标一致
+                        Surface(color = MaterialTheme.colorScheme.error, shape = CircleShape) {
+                            Text(
+                                badge,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onError,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 if (version.isNotBlank()) {
                     Text(
                         version,
