@@ -5250,6 +5250,26 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
 
     viewModel.onExternalDownload = { url -> scope.launch { downloadUrl = url } }
 
+    // 网页里的扩展安装请求（addons.mozilla.org 的「添加到 Firefox」）：
+    // 先下载扩展包拿到体积，再复用扩展管理页那套确认面板
+    var pendingWebExtension by remember { mutableStateOf<PendingExtensionInstall?>(null) }
+    viewModel.onExtensionInstallRequest = { url ->
+        scope.launch {
+            val file = downloadExtensionPackage(context, url)
+            if (file == null) {
+                Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
+            } else {
+                val name = file.name.substringBeforeLast('.')
+                pendingWebExtension = PendingExtensionInstall(
+                    // 网页来源拿不到 slug 与扩展 id，名称先用包名兜底
+                    extension = CatalogExtension(slug = "", name = name, summaryRes = R.string.extensions_add_title, extensionId = ""),
+                    file = file,
+                    sizeBytes = file.length()
+                )
+            }
+        }
+    }
+
     // 正在展示的护盾说明
     var securityDetail by remember { mutableStateOf<Pair<String, SecurityScanner.RiskAssessment>?>(null) }
     // 网页请求选择文件 → 拉起系统文件选择器（原生文件应用），选完回传网页
@@ -5561,6 +5581,29 @@ private fun BrowserScreen(viewModel: BrowserViewModel, settings: BrowserSettings
             onDismiss = { showToolbox = false }
         )
     }
+    pendingWebExtension?.let { item ->
+        ExtensionInstallSheet(
+            pending = item,
+            onCancel = {
+                item.file.delete()
+                pendingWebExtension = null
+            },
+            onInstall = { allowPrivate ->
+                viewModel.installExtensionFromUrl(item.file, allowPrivate) { installed ->
+                    pendingWebExtension = null
+                    Toast.makeText(
+                        context,
+                        context.getString(
+                            if (installed != null) R.string.extensions_installed_ok else R.string.extensions_install_failed,
+                            item.extension.name
+                        ),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        )
+    }
+
     if (showExtensionSheet) {
         ExtensionQuickSheet(
             viewModel = viewModel,

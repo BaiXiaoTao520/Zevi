@@ -861,7 +861,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (uri.endsWith(".xpi", ignoreCase = true) &&
                     (uri.startsWith("https://") || uri.startsWith("http://"))
                 ) {
-                    installExtension(uri) { }
+                    // 交给界面下载并弹确认面板：直接静默安装的话，
+                    // 用户看不到来源与体积，也没有取消的机会
+                    onExtensionInstallRequest(uri)
                     return GeckoResult.fromValue(AllowOrDeny.DENY)
                 }
 
@@ -1525,6 +1527,43 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     dataCollectionPermissions: Array<String>
                 ): GeckoResult<WebExtension.PermissionPromptResponse> {
                     val allow = !approved && extension.id == expectedId && extension.location == installUri
+                    if (allow) approved = true
+                    return GeckoResult.fromValue(
+                        WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
+                    )
+                }
+            })
+            controller.install(installUri).accept({ finish(it) }, { finish(null) })
+        }.onFailure { finish(null) }
+    }
+
+    /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
+    var onExtensionInstallRequest: (String) -> Unit = {}
+
+    /**
+     * 安装从网页下载的扩展包。
+     *
+     * 与 [installExtension] 的区别：来源是网页里的安装按钮，安装前拿不到扩展 id，
+     * 因此只校验「安装来源就是这个文件」，不校验 id。
+     */
+    fun installExtensionFromUrl(file: File, allowPrivate: Boolean, onResult: (WebExtension?) -> Unit) {
+        val controller = runtime.webExtensionController
+        val installUri = Uri.fromFile(file).toString()
+        var approved = false
+        fun finish(extension: WebExtension?) {
+            controller.setPromptDelegate(null)
+            file.delete()
+            onResult(extension)
+        }
+        runCatching {
+            controller.setPromptDelegate(object : WebExtensionController.PromptDelegate {
+                override fun onInstallPromptRequest(
+                    extension: WebExtension,
+                    permissions: Array<String>,
+                    origins: Array<String>,
+                    dataCollectionPermissions: Array<String>
+                ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                    val allow = !approved && extension.location == installUri
                     if (allow) approved = true
                     return GeckoResult.fromValue(
                         WebExtension.PermissionPromptResponse(allow, allow && allowPrivate, false)
