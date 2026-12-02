@@ -1823,7 +1823,11 @@ private fun PageContent(
                 if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
         )
-        Page.EXTENSIONS -> ExtensionsScreen(viewModel = browserViewModel, onBack = goBack)
+        Page.EXTENSIONS -> ExtensionsScreen(
+            viewModel = browserViewModel,
+            onOpenBrowser = openBrowser,
+            onBack = goBack
+        )
         Page.EXTENSION_DETAIL -> ExtensionDetailScreen(
             viewModel = browserViewModel,
             extensionId = extensionDetailId,
@@ -2810,7 +2814,7 @@ private fun ExtensionDetailScreen(viewModel: BrowserViewModel, extensionId: Stri
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var installed by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
@@ -3115,6 +3119,15 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
                             enablePrivateBrowsing(extension)
                         }
                         refresh()
+                        // GeckoView 不支持 tabs.create，扩展没法自己开欢迎页。
+                        // 这里由应用代劳：优先打开它的设置页，其次主页，
+                        // 效果与首次安装后的引导页接近。
+                        val landing = extension.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
+                            ?: extension.metaData.homepageUrl?.takeIf { it.isNotBlank() }
+                        if (landing != null) {
+                            viewModel.newTab(initialUrl = landing)
+                            onOpenBrowser()
+                        }
                     }
                 }
             }
@@ -5794,6 +5807,12 @@ private fun BrowserScreen(
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
+                    // 与扩展管理页一致：装完由应用打开扩展自己的页面
+                    if (installed != null) {
+                        val landing = installed.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
+                            ?: installed.metaData.homepageUrl?.takeIf { it.isNotBlank() }
+                        if (landing != null) viewModel.newTab(initialUrl = landing)
+                    }
                 }
             }
         )
