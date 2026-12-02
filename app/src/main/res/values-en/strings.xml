@@ -95,6 +95,11 @@
     <string name="update_channel_collapse">Collapse update channels</string>
     <string name="update_beta_warning">You are about to update to a Beta build. It may be unstable, please proceed with caution.</string>
     <string name="update_beta_download">Download in browser</string>
+    <string name="home_menu_title">More</string>
+    <string name="home_menu_extensions">Extensions</string>
+    <string name="home_menu_extensions_desc">Add and manage browser extensions, same mechanism as Firefox</string>
+    <string name="home_menu_extensions_coming">Extension support is in development</string>
+    <string name="home_menu_settings">Browser settings</string>
     <string name="root_install_section">Installation</string>
     <string name="root_install_title">Root silent install</string>
     <string name="root_install_desc">Applies to APK/APKS packages only. Requires root access on this device.</string>

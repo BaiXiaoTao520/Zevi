@@ -139,6 +139,26 @@ jobs:
           cd app/build/outputs/apk/release
           sha256sum app-release.apk > SHA256SUMS.txt
 
+      - name: 顺带清理旧 Pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 正式发布时顺手把遗留的测试包清掉，避免 Releases 列表里新旧混在一起。
+          # 这一步失败不阻断发布：没有预发布、或删除权限临时不足都属于可接受情况，
+          # 正式版该发还是要发，所以全程只记录、不 exit 非零。
+          TAGS=$(gh release list --limit 100 --json tagName,isPrerelease \
+            --jq '.[] | select(.isPrerelease) | .tagName' || true)
+          if [ -z "$TAGS" ]; then
+            echo "没有需要清理的 Pre-release"
+            exit 0
+          fi
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "删除旧 Pre-release：$tag"
+            gh release delete "$tag" --yes --cleanup-tag || echo "删除 $tag 失败，跳过"
+          done <<< "$TAGS"
+          echo "清理步骤结束"
+
       - name: 替换同版本 GitHub Release 与 SSH 签名标签
         env:
           GH_TOKEN: ${{ github.token }}
