@@ -57,6 +57,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -265,7 +266,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.window.Dialog
 import com.zex.zexbrowse.AppLocale
 import com.zex.zexbrowse.CrashReporter
 import com.zex.zexbrowse.PromotedNotification
@@ -333,7 +333,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, EXTENSIONS, EXTENSION_DETAIL, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
+enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, EXTENSIONS, EXTENSION_DETAIL, EXTENSION_PAGE, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
 
 data class QuickSite(val title: String, val url: String, val icon: String)
 
@@ -1053,16 +1053,23 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
     val extensionPopup by browserViewModel.extensionPopup.collectAsState()
+    // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
+    // 顶部留出拖动手柄的位置，避免误触把面板拖掉
     extensionPopup?.let { session ->
-        Dialog(onDismissRequest = browserViewModel::dismissExtensionPopup) {
+        val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = browserViewModel::dismissExtensionPopup,
+            sheetState = popupSheetState,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            dragHandle = { BottomSheetDefaults.DragHandle() }
+        ) {
             key(session) {
-                Surface(shape = MaterialTheme.shapes.large) {
-                    AndroidView(
-                        factory = { GeckoView(it).apply { setSession(session) } },
-                        modifier = Modifier.fillMaxWidth().height(440.dp),
-                        onRelease = { it.releaseSession() }
-                    )
-                }
+                AndroidView(
+                    factory = { GeckoView(it).apply { setSession(session) } },
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
+                    onRelease = { it.releaseSession() }
+                )
             }
         }
     }
@@ -1841,12 +1848,21 @@ private fun PageContent(
         Page.EXTENSIONS -> ExtensionsScreen(
             viewModel = browserViewModel,
             onOpenBrowser = openBrowser,
+            onExtensionDetail = { id ->
+                onExtensionDetailIdChange(id)
+                navigate(Page.EXTENSION_DETAIL)
+            },
+            onBack = goBack
+        )
+        Page.EXTENSION_PAGE -> ExtensionPageScreen(
+            viewModel = browserViewModel,
+            onHome = resetToHome,
             onBack = goBack
         )
         Page.EXTENSION_DETAIL -> ExtensionDetailScreen(
             viewModel = browserViewModel,
             extensionId = extensionDetailId,
-            onOpenBrowser = { navigate(Page.BROWSER) },
+            onOpenExtensionPage = { navigate(Page.EXTENSION_PAGE) },
             onBack = goBack
         )
         Page.SETTINGS -> SettingsScreen(
@@ -2529,6 +2545,7 @@ private data class PendingExtensionInstall(
 @Composable
 private fun ExtensionQuickSheet(
     viewModel: BrowserViewModel,
+    onOpenPopup: (String) -> Unit,
     onDetail: (String) -> Unit,
     onManageAll: () -> Unit,
     onDismiss: () -> Unit
@@ -2595,9 +2612,8 @@ private fun ExtensionQuickSheet(
                         Row(
                             Modifier.weight(1f)
                                 .clip(MaterialTheme.shapes.small)
-                                // 点行进专属设置页：扩展自己的配置页从那里再进，
-                                // 避免在浏览页里直接打开一个 moz-extension 页面
-                                .clickable { run { onDetail(extension.id) } }
+                                // 点行打开扩展自己的面板；齿轮才进权限/设置页
+                                .clickable { run { onOpenPopup(extension.id) } }
                                 .padding(vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -2645,6 +2661,152 @@ private fun ExtensionQuickSheet(
 }
 
 /**
+ * 扩展专属浏览页。
+ *
+ * 扩展的设置页（moz-extension://…）单独一页打开，配自己的刷新与强制退出：
+ * 扩展页面偶尔会卡在加载中，没有这个出口用户只能杀进程。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit, onBack: () -> Unit) {
+    val session by viewModel.extensionPageSession.collectAsState()
+    val current = session
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(R.string.extensions_open_options)) },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.s063)) }
+            },
+            actions = {
+                IconButton(onClick = { runCatching { current?.reload() } }) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.extensions_page_reload))
+                }
+                TextButton(onClick = {
+                    viewModel.closeExtensionPage()
+                    onHome()
+                }) {
+                    Text(stringResource(R.string.extensions_page_force_exit))
+                }
+            }
+        )
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (current != null) {
+                key(current) {
+                    AndroidView(
+                        factory = { context ->
+                            object : GeckoView(context) {
+                                override fun onAttachedToWindow() {
+                                    super.onAttachedToWindow()
+                                    post {
+                                        if (isAttachedToWindow && getSession() === current) {
+                                            viewModel.onExtensionPageAttached(current)
+                                        }
+                                    }
+                                }
+                            }.apply { setSession(current) }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        onRelease = { it.releaseSession() }
+                    )
+                    DocumentPromptHost(viewModel, extensionPage = true)
+                }
+            }
+        }
+    }
+    // 离开这一页就释放会话，避免扩展页面在后台一直跑
+    DisposableEffect(Unit) {
+        onDispose { viewModel.closeExtensionPage() }
+    }
+}
+
+@Composable
+private fun DocumentPromptHost(viewModel: BrowserViewModel, extensionPage: Boolean = false) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var filePickerCallback by remember { mutableStateOf<((Array<Uri>?) -> Unit)?>(null) }
+    var choicePrompt by remember { mutableStateOf<Pair<ChoicePromptData, (Set<Int>?) -> Unit>?>(null) }
+    fun finishFile(uris: Array<Uri>?) {
+        val callback = filePickerCallback
+        filePickerCallback = null
+        callback?.invoke(uris)
+    }
+    fun finishChoice(picked: Set<Int>?) {
+        val callback = choicePrompt?.second
+        choicePrompt = null
+        callback?.invoke(picked)
+    }
+    val filePickerSingle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val callback = filePickerCallback
+        if (callback != null) {
+            if (uri == null) {
+                finishFile(null)
+            } else {
+                scope.launch {
+                    val local = withContext(Dispatchers.IO) { copyUriToCacheForUpload(context, uri) }
+                    if (filePickerCallback === callback) finishFile(local?.let { arrayOf(it) })
+                }
+            }
+        }
+    }
+    val filePickerMultiple = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val callback = filePickerCallback
+        if (callback != null) {
+            if (uris.isNullOrEmpty()) {
+                finishFile(null)
+            } else {
+                scope.launch {
+                    val locals = withContext(Dispatchers.IO) { uris.mapNotNull { copyUriToCacheForUpload(context, it) } }
+                    if (filePickerCallback === callback) finishFile(locals.takeIf { it.isNotEmpty() }?.toTypedArray())
+                }
+            }
+        }
+    }
+    DisposableEffect(viewModel, extensionPage) {
+        val fileHandler: (Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit =
+            { mimeTypes, multiple, callback ->
+                if (filePickerCallback != null) {
+                    callback(null)
+                } else {
+                    val mimes = mimeTypes?.toList()?.takeIf { it.isNotEmpty() }?.toTypedArray() ?: arrayOf("*/*")
+                    filePickerCallback = callback
+                    if (multiple) filePickerMultiple.launch(mimes) else filePickerSingle.launch(mimes)
+                }
+            }
+        val choiceHandler: (ChoicePromptData, (Set<Int>?) -> Unit) -> Unit = { data, callback ->
+            finishChoice(null)
+            choicePrompt = data to callback
+        }
+        if (extensionPage) {
+            viewModel.extensionPageFilePickerHandler = fileHandler
+            viewModel.extensionPageChoicePromptHandler = choiceHandler
+        } else {
+            viewModel.filePickerHandler = fileHandler
+            viewModel.choicePromptHandler = choiceHandler
+        }
+        onDispose {
+            if (extensionPage) {
+                if (viewModel.extensionPageFilePickerHandler === fileHandler) viewModel.extensionPageFilePickerHandler = null
+                if (viewModel.extensionPageChoicePromptHandler === choiceHandler) viewModel.extensionPageChoicePromptHandler = null
+            } else {
+                if (viewModel.filePickerHandler === fileHandler) viewModel.filePickerHandler = null
+                if (viewModel.choicePromptHandler === choiceHandler) viewModel.choicePromptHandler = null
+            }
+            finishFile(null)
+            finishChoice(null)
+        }
+    }
+    // A sheet can finish its hide animation after its request has been replaced.
+    choicePrompt?.let { request ->
+        key(request) {
+            ChoicePromptSheet(data = request.first) { picked ->
+                if (choicePrompt === request) finishChoice(picked)
+            }
+        }
+    }
+}
+
+/**
  * 单个扩展的详情页。
  *
  * 只放管理动作：启停、是否允许隐私浏览、详情与权限说明、移除。
@@ -2655,7 +2817,7 @@ private fun ExtensionQuickSheet(
 private fun ExtensionDetailScreen(
     viewModel: BrowserViewModel,
     extensionId: String?,
-    onOpenBrowser: () -> Unit,
+    onOpenExtensionPage: () -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2733,8 +2895,9 @@ private fun ExtensionDetailScreen(
                     TextButton(
                         onClick = {
                             if (!optionsUrl.isNullOrBlank()) {
-                                viewModel.newTab(initialUrl = optionsUrl)
-                                onOpenBrowser()
+                                // 走专属浏览页：不混进普通标签，卡住时能强制退出
+                                viewModel.openExtensionPage(optionsUrl)
+                                onOpenExtensionPage()
                             } else {
                                 Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
                             }
@@ -2836,7 +2999,12 @@ private fun ExtensionDetailScreen(
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> Unit, onBack: () -> Unit) {
+private fun ExtensionsScreen(
+    viewModel: BrowserViewModel,
+    onOpenBrowser: () -> Unit,
+    onExtensionDetail: (String) -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var installed by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
@@ -3039,7 +3207,7 @@ private fun ExtensionsScreen(viewModel: BrowserViewModel, onOpenBrowser: () -> U
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
                         badge = extensionActions[ext.id]?.badgeText?.takeIf { it.isNotBlank() },
-                        onOpen = { viewModel.clickExtensionAction(ext.id) },
+                        onOpen = { onExtensionDetail(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
@@ -5390,50 +5558,14 @@ private fun BrowserScreen(
             Toast.makeText(context, context.getString(R.string.toast_notif_denied), Toast.LENGTH_LONG).show()
         }
     }
-    // 网页文件选择：单/多选两个启动器，选中后回传给网页。
-    // 关键：必须先把 content:// 复制成本地 file:// 再回传（原因见 copyUriToCacheForUpload）。
-    var filePickerCallback by remember { mutableStateOf<((Array<Uri>?) -> Unit)?>(null) }
-    // 网页选择框 / 对话框：保存快照与结果回调，由底部面板渲染
-    var choicePrompt by remember(viewModel) { mutableStateOf<Pair<ChoicePromptData, (Set<Int>?) -> Unit>?>(null) }
     var alertPrompt by remember(viewModel) { mutableStateOf<Pair<AlertPromptData, (Boolean, String?) -> Unit>?>(null) }
     // 长按链接 / 文本选择：与选择框同一套「快照 + 回调」模式，避免回调丢失
     var linkMenu by remember(viewModel) { mutableStateOf<Triple<String, String?, Boolean>?>(null) }
     var selectionMenu by remember(viewModel) { mutableStateOf<Pair<List<String>, (String) -> Unit>?>(null) }
-    fun finishChoice(picked: Set<Int>?) {
-        val callback = choicePrompt?.second
-        choicePrompt = null
-        callback?.invoke(picked)
-    }
     fun finishAlert(ok: Boolean, input: String?) {
         val callback = alertPrompt?.second
         alertPrompt = null
         callback?.invoke(ok, input)
-    }
-    val filePickerSingle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        val callback = filePickerCallback; filePickerCallback = null
-        if (callback != null) {
-            if (uri == null) {
-                callback(null)
-            } else {
-                scope.launch {
-                    val local = withContext(Dispatchers.IO) { copyUriToCacheForUpload(context, uri) }
-                    callback(if (local != null) arrayOf(local) else null)
-                }
-            }
-        }
-    }
-    val filePickerMultiple = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val callback = filePickerCallback; filePickerCallback = null
-        if (callback != null) {
-            if (uris.isNullOrEmpty()) {
-                callback(null)
-            } else {
-                scope.launch {
-                    val locals = withContext(Dispatchers.IO) { uris.mapNotNull { copyUriToCacheForUpload(context, it) } }
-                    callback(if (locals.isNotEmpty()) locals.toTypedArray() else null)
-                }
-            }
-        }
     }
     // 网页打开外部应用：待确认的链接及其跳转动作
     var pendingExternalAppUri by remember { mutableStateOf<String?>(null) }
@@ -5513,17 +5645,8 @@ private fun BrowserScreen(
 
     // 正在展示的护盾说明
     var securityDetail by remember { mutableStateOf<Pair<String, SecurityScanner.RiskAssessment>?>(null) }
-    // 网页请求选择文件 → 拉起系统文件选择器（原生文件应用），选完回传网页
-    viewModel.filePickerHandler = { mimeTypes, multiple, onResult ->
-        val mimes = (mimeTypes?.toList()?.takeIf { it.isNotEmpty() } ?: listOf("*/*")).toTypedArray()
-        filePickerCallback = onResult
-        if (multiple) filePickerMultiple.launch(mimes) else filePickerSingle.launch(mimes)
-    }
+    DocumentPromptHost(viewModel)
     DisposableEffect(viewModel) {
-        val choiceHandler: (ChoicePromptData, (Set<Int>?) -> Unit) -> Unit = { data, callback ->
-            finishChoice(null)
-            choicePrompt = data to callback
-        }
         val alertHandler: (AlertPromptData, (Boolean, String?) -> Unit) -> Unit = { data, callback ->
             finishAlert(false, null)
             alertPrompt = data to callback
@@ -5535,18 +5658,15 @@ private fun BrowserScreen(
             selectionMenu = actions to run
         }
         val selectionHide: () -> Unit = { selectionMenu = null }
-        viewModel.choicePromptHandler = choiceHandler
         viewModel.alertPromptHandler = alertHandler
         viewModel.linkMenuHandler = linkHandler
         viewModel.selectionActionHandler = selectionHandler
         viewModel.selectionHideHandler = selectionHide
         onDispose {
-            if (viewModel.choicePromptHandler === choiceHandler) viewModel.choicePromptHandler = null
             if (viewModel.alertPromptHandler === alertHandler) viewModel.alertPromptHandler = null
             if (viewModel.linkMenuHandler === linkHandler) viewModel.linkMenuHandler = null
             if (viewModel.selectionActionHandler === selectionHandler) viewModel.selectionActionHandler = null
             if (viewModel.selectionHideHandler === selectionHide) viewModel.selectionHideHandler = null
-            finishChoice(null)
             finishAlert(false, null)
             linkMenu = null
             selectionMenu = null
@@ -5785,14 +5905,6 @@ private fun BrowserScreen(
             onBack = { viewModel.dismissRiskySite(warningTabId, riskyWarning) }
         )
     }
-    // A sheet can finish its hide animation after its request has been replaced.
-    choicePrompt?.let { request ->
-        key(request) {
-            ChoicePromptSheet(data = request.first) { picked ->
-                if (choicePrompt === request) finishChoice(picked)
-            }
-        }
-    }
     alertPrompt?.let { request ->
         key(request) {
             AlertPromptSheet(data = request.first) { ok, input ->
@@ -5859,6 +5971,10 @@ private fun BrowserScreen(
     if (showExtensionSheet) {
         ExtensionQuickSheet(
             viewModel = viewModel,
+            onOpenPopup = { id ->
+                showExtensionSheet = false
+                viewModel.clickExtensionAction(id)
+            },
             onDetail = { id ->
                 showExtensionSheet = false
                 onExtensionDetail(id)

@@ -114,6 +114,8 @@
     <string name="extensions_add_custom">新增自訂擴充套件</string>
     <string name="extensions_add_custom_desc">從本機選擇一個 .xpi 擴充套件安裝</string>
     <string name="extensions_pick_failed">讀取所選檔案失敗</string>
+    <string name="extensions_page_reload">重新整理</string>
+    <string name="extensions_page_force_exit">強制退出</string>
     <string name="extensions_open_options">開啟擴充套件設定頁</string>
     <string name="extensions_compat_note">網頁內容顯示異常，可先檢查該擴充套件是否相容</string>
     <string name="extensions_disclaimer">這裡的擴充套件由第三方作者開發，透過 addons.mozilla.org 分發。Zevi 只負責安裝與執行，不對擴充套件本身的功能、穩定性或安全性負責；因安裝或使用擴充套件導致的隱私洩露、帳號異常、資料遺失等問題，需要你自行承擔並聯絡擴充套件作者處理。</string>
