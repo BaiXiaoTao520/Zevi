@@ -25,8 +25,9 @@ jobs:
             arch: ''
     steps:
       # 资产名带版本号（Zevi-<版本>-arm64-v8a.apk），不能再写死 app-release.apk。
-      # tag 为空时退回查询最新 release 的 tag，再据此拼出文件名。
-      - name: 计算资产文件名
+      # 直接读该 release 里实际的 .apk 资产名：既保证版本号跟随真实发布，
+      # 也不会因为命名规则调整而指向一个不存在的文件。
+      - name: 解析资产文件名
         id: artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -37,10 +38,20 @@ jobs:
             TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
           fi
           test -n "$TAG" || { echo "无法确定 release tag"; exit 1; }
-          VERSION="${TAG#v}"
+
+          # 取该 release 里第一个 .apk 资产；旧版本仍叫 app-release.apk，同样能命中
+          ASSET=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[].name' | grep -i '\.apk$' | head -n 1 || true)
+          if [ -z "$ASSET" ]; then
+            # 兜底：按当前命名规则拼，至少让日志里能看出预期名字
+            VERSION="${TAG#v}"
+            ASSET="Zevi-$VERSION-arm64-v8a.apk"
+            echo "警告：release 里没有 .apk 资产，按命名规则推断为 $ASSET"
+          fi
+
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          echo "filename=Zevi-$VERSION-arm64-v8a.apk" >> "$GITHUB_OUTPUT"
-          echo "将上传：Zevi-$VERSION-arm64-v8a.apk"
+          echo "filename=$ASSET" >> "$GITHUB_OUTPUT"
+          echo "将上传：$ASSET（$TAG）"
 
       - uses: MirrorChyan/uploading-action@v1
         with:
