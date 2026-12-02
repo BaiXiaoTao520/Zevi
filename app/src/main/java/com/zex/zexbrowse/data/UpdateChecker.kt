@@ -238,8 +238,11 @@ class UpdateChecker(
             version = tag,
             notes = json.optString("body"),
             downloadUrl = direct.ifBlank {
-                if (prerelease) json.optString("html_url").ifBlank { githubReleasePage(releaseTag) }
-                else "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+                // 正式包现在叫 Zevi-<版本>-arm64-v8a.apk，latest/download 那条固定路径已经不再指向它，
+                // 只能按版本号拼出确切地址
+                // 预发布资产固定叫 app-release.apk，可以按版本号直连下载
+                if (prerelease) "https://github.com/BaiXiaoTao520/Zevi/releases/download/v$tag/app-release.apk"
+                else "https://github.com/BaiXiaoTao520/Zevi/releases/download/v$tag/Zevi-$tag-arm64-v8a.apk"
             }
         )
     }
@@ -288,7 +291,8 @@ class UpdateChecker(
                 Regex("""<link\b[^>]*\bhref="(https://github\.com/BaiXiaoTao520/Zevi/releases/tag/[^"]+)"""", RegexOption.IGNORE_CASE)
                     .find(entry)?.groupValues?.get(1) ?: githubReleasePage(title)
             } else {
-                "https://github.com/BaiXiaoTao520/Zevi/releases/latest/download/app-release.apk"
+                // 与 API 路径保持一致的版本化地址；latest/download 已不再指向正式包
+                "https://github.com/BaiXiaoTao520/Zevi/releases/download/v$version/Zevi-$version-arm64-v8a.apk"
             }
         )
     }
