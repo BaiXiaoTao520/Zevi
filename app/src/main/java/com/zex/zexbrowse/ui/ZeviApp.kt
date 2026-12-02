@@ -1057,12 +1057,31 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 顶部留出拖动手柄的位置，避免误触把面板拖掉
     extensionPopup?.let { session ->
         val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val popupScope = rememberCoroutineScope()
+        val closePopup: () -> Unit = {
+            popupScope.launch {
+                runCatching { popupSheetState.hide() }
+                browserViewModel.dismissExtensionPopup()
+            }
+        }
         ModalBottomSheet(
             onDismissRequest = browserViewModel::dismissExtensionPopup,
             sheetState = popupSheetState,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-            dragHandle = { BottomSheetDefaults.DragHandle() }
+            // 容器色跟随主题：扩展页面本身可能是白底，顶部留白会显得刺眼
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            // 关闭手势只留给顶部手柄：不禁用的话，扩展页面里上下滑动
+            // 会被底部面板的嵌套滚动接管，表现为「页面滑不动、面板跟着缩」
+            sheetGesturesEnabled = false,
+            dragHandle = {
+                // 手柄本身仍可点按收起，保留一个不依赖滑动的出口
+                Box(
+                    Modifier.fillMaxWidth().height(28.dp).clickable(onClick = closePopup),
+                    contentAlignment = Alignment.Center
+                ) {
+                    BottomSheetDefaults.DragHandle()
+                }
+            }
         ) {
             key(session) {
                 AndroidView(
@@ -2554,6 +2573,8 @@ private fun ExtensionQuickSheet(
     val scope = rememberCoroutineScope()
     var list by remember { mutableStateOf<List<WebExtension>>(emptyList()) }
     var loaded by remember { mutableStateOf(false) }
+    // 徽标数字与页面版一致：都取自扩展上报的 browserAction 状态
+    val actions by viewModel.extensionActions.collectAsState()
     LaunchedEffect(Unit) {
         viewModel.loadInstalledExtensions { result ->
             result.fold(
@@ -2632,12 +2653,26 @@ private fun ExtensionQuickSheet(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 val version = extension.metaData.version
-                                if (!version.isNullOrBlank()) {
-                                    Text(
-                                        version,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!version.isNullOrBlank()) {
+                                        Text(
+                                            version,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    val badge = actions[extension.id]?.badgeText?.takeIf { it.isNotBlank() }
+                                    if (badge != null) {
+                                        Spacer(Modifier.width(6.dp))
+                                        Surface(color = MaterialTheme.colorScheme.error, shape = CircleShape) {
+                                            Text(
+                                                badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onError,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
