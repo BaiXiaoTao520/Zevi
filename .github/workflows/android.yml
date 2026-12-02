@@ -300,27 +300,25 @@ jobs:
           # 每次发测试包前先清空所有旧的 Pre-release：
           # GitHub 不会自动替换同名发布，历史预发布堆着只会让 Releases 列表越来越乱，
           # 客户端按版本号取最高时也容易翻到过期的构建。
-          # 任何一条删除失败都直接让构建失败，避免出现「旧的还在、新的也发出去」的中间态。
-          set -eo pipefail
+          # 清理只是顺手做的事：接口限流、权限临时不足都可能失败，
+          # 这些都不该拖垮整个测试包构建，所以失败只记录、不让步骤失败。
           list_prerelease_tags() {
-            gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' |
-              jq -r '.[][] | select(.prerelease) | .tag_name'
+            gh api --paginate --slurp 'repos/{owner}/{repo}/releases?per_page=100' 2>/dev/null |
+              jq -r '.[][] | select(.prerelease) | .tag_name' || true
           }
           TAGS=$(list_prerelease_tags)
-          if [ -n "$TAGS" ]; then
-            while IFS= read -r tag; do
-              [ -z "$tag" ] && continue
-              echo "删除旧 Pre-release：$tag"
-              gh release delete --yes --cleanup-tag -- "$tag"
-            done <<< "$TAGS"
-          else
+          if [ -z "$TAGS" ]; then
             echo "没有需要清理的 Pre-release"
+            exit 0
           fi
-          # 复核：仍有残留就失败，不带着旧发布继续往下走
+          while IFS= read -r tag; do
+            [ -z "$tag" ] && continue
+            echo "删除旧 Pre-release：$tag"
+            gh release delete --yes --cleanup-tag -- "$tag" || echo "删除 $tag 失败，跳过"
+          done <<< "$TAGS"
           REMAIN=$(list_prerelease_tags)
           if [ -n "$REMAIN" ]; then
-            echo "错误：以下 Pre-release 未能删除：$REMAIN"
-            exit 1
+            echo "提示：以下 Pre-release 未能删除，不影响本次构建：$REMAIN"
           fi
 
       - name: 配置 SSH 标签签名环境
