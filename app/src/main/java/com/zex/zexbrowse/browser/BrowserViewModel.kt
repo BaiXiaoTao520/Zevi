@@ -1566,6 +1566,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      */
     private val _extensionPageSession = MutableStateFlow<GeckoSession?>(null)
     val extensionPageSession = _extensionPageSession.asStateFlow()
+    data class ExtensionPageRestriction(val url: String, val host: String)
+    private val _extensionPageRestriction = MutableStateFlow<ExtensionPageRestriction?>(null)
+    val extensionPageRestriction = _extensionPageRestriction.asStateFlow()
+    private val confirmedExtensionPageEngines = mutableSetOf<String>()
 
     var extensionPageFilePickerHandler: ((Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit)? = null
     var extensionPageChoicePromptHandler: ((ChoicePromptData, (Set<Int>?) -> Unit) -> Unit)? = null
@@ -1588,7 +1592,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     uri: String
                 ): GeckoResult<GeckoSession>? {
                     // 回调里不能立刻改当前会话的地址，延到下一轮主线程再加载
-                    mainHandler.post { runCatching { session.loadUri(uri) } }
+                    mainHandler.post {
+                        if (_extensionPageSession.value !== session) return@post
+                        val host = MainlandSearchEngines.match(uri)
+                        if (host != null && MainlandSearchEngines.engineKey(uri) !in confirmedExtensionPageEngines) {
+                            _extensionPageRestriction.value = ExtensionPageRestriction(uri, host)
+                        } else {
+                            _extensionPageRestriction.value = null
+                            runCatching { session.loadUri(uri) }
+                        }
+                    }
                     return null
                 }
             }
@@ -1605,9 +1618,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         runCatching { session.loadUri(url) }
     }
 
+    fun continueToExtensionPageRestriction(request: ExtensionPageRestriction) {
+        val session = _extensionPageSession.value ?: return
+        if (_extensionPageRestriction.value !== request) return
+        MainlandSearchEngines.engineKey(request.url)?.let { confirmedExtensionPageEngines.add(it) }
+        _extensionPageRestriction.value = null
+        runCatching { session.loadUri(request.url) }
+    }
+
     fun closeExtensionPage() {
         val session = _extensionPageSession.value
         pendingExtensionPageUrl = null
+        _extensionPageRestriction.value = null
+        confirmedExtensionPageEngines.clear()
         _extensionPageSession.value = null
         session?.let { runCatching { it.close() } }
     }
