@@ -1940,8 +1940,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     /** 用户点了工具栏上的扩展按钮 */
     fun clickExtensionAction(id: String) {
         publishExtensionActions()
+        val tab = selected ?: return
+        val extension = actionExtensions[id] ?: return
+        if (tab.incognito && !extension.metaData.allowedInPrivateBrowsing) return
         // 兜底一：当前标签的会话可能因为进出扩展专属页而丢了动作委托，这里补挂一次
-        selected?.let { tab -> actionExtensions[id]?.let { attachSessionActionDelegate(it, tab.session) } }
+        attachSessionActionDelegate(extension, tab.session)
         // 兜底二：快照里没有这个 id 时（会话切换后可能没刷新到），直接用缓存的动作
         val action = _extensionActions.value[id] ?: defaultActions[id]?.action
         android.util.Log.d(
