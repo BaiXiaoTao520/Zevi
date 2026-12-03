@@ -1689,7 +1689,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     source: WebExtension,
                     createDetails: WebExtension.CreateTabDetails
                 ): GeckoResult<GeckoSession>? {
-                    if (createDetails.url.isNullOrBlank()) return null
+                    val url = createDetails.url?.takeIf { it.isNotBlank() } ?: return null
+                    // 扩展自己的页面（moz-extension://）走专属扩展页：
+                    // 放进普通标签会混进标签管理，也没有返回/刷新/强制退出这套控件
+                    if (url.startsWith("moz-extension://", ignoreCase = true)) {
+                        dismissExtensionPopup()
+                        openExtensionPage(url)
+                        return null
+                    }
                     val incognito = selected?.incognito == true
                     val (session, id) = createSession(incognito)
                     // GeckoView opens the returned session and loads the requested URL.
