@@ -95,8 +95,11 @@ object UnsupportedSystem {
         val isFlyme = flyme != null || displayId.contains("flyme", true)
         if (!isMeizu && !isFlyme) return null
 
+        // Flyme AIOS：display id 或版本属性里带 AIOS 字样即判定
         val aios = displayId.contains("aios", true) ||
             (flyme?.contains("aios", true) == true) ||
+            readProp("ro.flyme.aios.version") != null ||
+            readProp("ro.build.flyme.aios.version") != null ||
             readProp("ro.build.version.aios") != null
         return if (aios) "Flyme AIOS" else "Flyme"
     }
