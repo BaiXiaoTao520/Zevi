@@ -1099,7 +1099,11 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 导航方向：true=前进（入栈），false=后退（出栈）。
     // 不能靠比较栈深度推断（状态更新时序不可靠），而是在导航时显式记录。
     var navForward by remember { mutableStateOf(true) }
-    val page = navStack.last()
+    val pageEntry = navStack
+    val page = pageEntry.last()
+    // AnimatedContent keeps outgoing screens alive after the navigation stack changes.
+    fun ownsExtensionPage(entry: List<Page> = navStack): Boolean =
+        entry.last() == Page.EXTENSION_PAGE && navStack === entry
     val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
     val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
     // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
@@ -1113,6 +1117,16 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         } else {
             navForward = true
             navStack = withoutTabs + Page.BROWSER
+        }
+    }
+    LaunchedEffect(browserViewModel) {
+        browserViewModel.extensionNavigation.collect { event ->
+            when {
+                event == BrowserViewModel.ExtensionNavigation.FOREGROUND_TAB &&
+                    ownsExtensionPage() -> openBrowser()
+                event == BrowserViewModel.ExtensionNavigation.OPTIONS_PAGE &&
+                    navStack.last() != Page.EXTENSION_PAGE -> navigate(Page.EXTENSION_PAGE)
+            }
         }
     }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
@@ -1519,6 +1533,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         if (canPreviewTarget) {
                             PageContent(
                                 destination = backTarget,
+                                ownsExtensionPage = { false },
                                 extensionDetailId = extensionDetailId,
                                 onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
@@ -1607,6 +1622,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         ) { destination ->
                             PageContent(
                                 destination = destination,
+                                ownsExtensionPage = { ownsExtensionPage(pageEntry) },
                                 extensionDetailId = extensionDetailId,
                                 onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
@@ -1765,6 +1781,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 @Composable
 private fun PageContent(
     destination: Page,
+    ownsExtensionPage: () -> Boolean,
     extensionDetailId: String?,
     onExtensionDetailIdChange: (String) -> Unit,
     settings: BrowserSettings,
@@ -1875,6 +1892,7 @@ private fun PageContent(
         )
         Page.EXTENSION_PAGE -> ExtensionPageScreen(
             viewModel = browserViewModel,
+            ownsNavigationEntry = ownsExtensionPage,
             onHome = resetToHome,
             onBack = goBack
         )
@@ -2703,10 +2721,22 @@ private fun ExtensionQuickSheet(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit, onBack: () -> Unit) {
+private fun ExtensionPageScreen(
+    viewModel: BrowserViewModel,
+    ownsNavigationEntry: () -> Boolean,
+    onHome: () -> Unit,
+    onBack: () -> Unit
+) {
     val session by viewModel.extensionPageSession.collectAsState()
     val restriction by viewModel.extensionPageRestriction.collectAsState()
     val current = session
+    // 扩展自己调 window.close() 后会话会被关掉：这时自动退回上一页，
+    // 而不是留一个空白的扩展页让用户按返回
+    var hadSession by remember { mutableStateOf(false) }
+    LaunchedEffect(current) {
+        if (current != null) hadSession = true
+        else if (hadSession && ownsNavigationEntry()) onBack()
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.extensions_open_options)) },
@@ -3373,15 +3403,8 @@ private fun ExtensionsScreen(
                             enablePrivateBrowsing(extension)
                         }
                         refresh()
-                        // GeckoView 不支持 tabs.create，扩展没法自己开欢迎页。
-                        // 这里由应用代劳：优先打开它的设置页，其次主页，
-                        // 效果与首次安装后的引导页接近。
-                        val landing = extension.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
-                            ?: extension.metaData.homepageUrl?.takeIf { it.isNotBlank() }
-                        if (landing != null) {
-                            viewModel.newTab(initialUrl = landing)
-                            onOpenBrowser()
-                        }
+                        // 不做自动跳转：GeckoView 拿不到扩展自己的欢迎页地址，
+                        // 拿配置页/作者页顶替只会跳错地方。用户需要时从详情页手动进。
                     }
                 }
             }
@@ -6003,12 +6026,7 @@ private fun BrowserScreen(
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
-                    // 与扩展管理页一致：装完由应用打开扩展自己的页面
-                    if (installed != null) {
-                        val landing = installed.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
-                            ?: installed.metaData.homepageUrl?.takeIf { it.isNotBlank() }
-                        if (landing != null) viewModel.newTab(initialUrl = landing)
-                    }
+                    // 与扩展管理页一致：装完不自动跳转，避免跳到作者页这类错误目标
                 }
             }
         )

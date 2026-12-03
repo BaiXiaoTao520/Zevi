@@ -30,9 +30,11 @@ import com.zex.zexbrowse.data.SettingsStore
 import com.zex.zexbrowse.data.resolveCustomSearchTemplate
 import com.zex.zexbrowse.media.MediaPlaybackController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1586,6 +1588,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             // 扩展页面里的链接大量使用 target=_blank / window.open（例如篡改猴的「寻找新脚本」）。
             // 不接 onNewSession 的话点击完全没反应，用户会以为页面卡死。
             // 这里统一在当前会话里加载，保持单页浏览。
+            // 扩展调 window.close() 时收起这一页，而不是留一个关不掉的空页面
+            session.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onCloseRequest(session: GeckoSession) {
+                    if (_extensionPageSession.value === session) closeExtensionPage()
+                }
+            }
             session.navigationDelegate = object : GeckoSession.NavigationDelegate {
                 override fun onNewSession(
                     session: GeckoSession,
@@ -1601,6 +1609,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             _extensionPageRestriction.value = null
                             runCatching { session.loadUri(uri) }
                         }
+                    }
+                    return null
+                }
+
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest
+                ): GeckoResult<AllowOrDeny>? {
+                    // mailto: / tel: / intent: 这类地址浏览器打不开，
+                    // 不转交系统应用的话点下去同样毫无反应
+                    val uri = request.uri
+                    if (uri.isExternalAppUri()) {
+                        if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
                     }
                     return null
                 }
@@ -1638,6 +1660,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
     val extensionPopup = _extensionPopup.asStateFlow()
     private var popupExtensionId: String? = null
+    internal enum class ExtensionNavigation { FOREGROUND_TAB, OPTIONS_PAGE }
+    private val extensionNavigationEvents = Channel<ExtensionNavigation>(Channel.BUFFERED)
+    internal val extensionNavigation = extensionNavigationEvents.receiveAsFlow()
 
     private fun attachActionDelegates(extensions: List<WebExtension>) {
         if (!viewModelScope.isActive) return
@@ -1646,7 +1671,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 actionExtensions[extension.id] = extension
                 _tabs.value.forEach { attachSessionActionDelegate(extension, it.session) }
                 runCatching { extension.setActionDelegate(actionDelegate(null)) }
+                attachTabDelegate(extension)
             }
+    }
+
+    /**
+     * 接住扩展的 tabs 接口。
+     *
+     * 篡改猴「寻找新脚本」、部分扩展的「打开设置」都走 browser.tabs.create，
+     * 不注册这个委托时 Gecko 会直接抛 “tabs.create is not supported”，
+     * 表现就是点了完全没反应。
+     */
+    private fun attachTabDelegate(extension: WebExtension) {
+        runCatching {
+            extension.setTabDelegate(object : WebExtension.TabDelegate {
+                override fun onNewTab(
+                    source: WebExtension,
+                    createDetails: WebExtension.CreateTabDetails
+                ): GeckoResult<GeckoSession>? {
+                    if (createDetails.url?.isBlank() == true) return null
+                    val incognito = selected?.incognito == true
+                    val (session, id) = createSession(incognito)
+                    // GeckoView opens the returned session and loads the URL, defaulting to about:blank.
+                    _tabs.value = _tabs.value + BrowserTab(id, session, incognito)
+                    if (createDetails.active != false) {
+                        _selectedId.value = id
+                        extensionNavigationEvents.trySend(ExtensionNavigation.FOREGROUND_TAB)
+                    }
+                    return GeckoResult.fromValue(session)
+                }
+
+                override fun onOpenOptionsPage(source: WebExtension) {
+                    val url = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
+                    openExtensionPage(url)
+                    if (_extensionPageSession.value != null) {
+                        dismissExtensionPopup()
+                        extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
+                    }
+                }
+            })
+        }
     }
 
     private fun attachSessionActionDelegate(extension: WebExtension, session: GeckoSession) {
@@ -1722,6 +1786,31 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
                 dismissExtensionPopup(session)
+            }
+        }
+        // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
+        // 不接 onNewSession 时 Gecko 会直接丢弃这次导航，表现就是点了完全没反应。
+        popup.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                // 延后一轮主线程再改地址，避免和 Gecko 自身的导航流程打架
+                mainHandler.post { runCatching { session.loadUri(uri) } }
+                return null
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                // 与专属扩展页一致：mailto / tel / intent 交给系统应用
+                val uri = request.uri
+                if (uri.isExternalAppUri()) {
+                    if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return null
             }
         }
         popup.open(runtime)
