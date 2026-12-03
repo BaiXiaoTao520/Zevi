@@ -1714,10 +1714,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     source: WebExtension,
                     createDetails: WebExtension.CreateTabDetails
                 ): GeckoResult<GeckoSession>? {
-                    val url = createDetails.url?.takeIf { it.isNotBlank() } ?: return null
+                    val url = createDetails.url
+                    if (url?.isBlank() == true) return null
                     // 扩展自己的页面（moz-extension://）走专属扩展页：
                     // 放进普通标签会混进标签管理，也没有返回/刷新/强制退出这套控件
-                    if (url.startsWith("moz-extension://", ignoreCase = true)) {
+                    if (url?.startsWith("moz-extension://", ignoreCase = true) == true) {
                         val session = runCatching { createExtensionPageSession() }.getOrNull() ?: return null
                         // GeckoView opens this session and loads the requested URL.
                         if (createDetails.active != false) {
@@ -1731,7 +1732,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                     val incognito = selected?.incognito == true
                     val (session, id) = createSession(incognito)
-                    // GeckoView opens the returned session and loads the requested URL.
+                    // GeckoView opens the returned session and loads the URL, defaulting to about:blank.
                     _tabs.value = _tabs.value + BrowserTab(id, session, incognito)
                     if (createDetails.active != false) {
                         _selectedId.value = id
@@ -1823,7 +1824,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val popup = GeckoSession(settings.build())
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
-                if (_extensionPopup.value === session) dismissExtensionPopup()
+                dismissExtensionPopup(session)
             }
         }
         // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
@@ -1857,8 +1858,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         return GeckoResult.fromValue(popup)
     }
 
-    fun dismissExtensionPopup() {
+    fun dismissExtensionPopup(expectedSession: GeckoSession? = _extensionPopup.value) {
         val popup = _extensionPopup.value
+        if (popup !== expectedSession) return
         _extensionPopup.value = null
         popupExtensionId = null
         popup?.close()
