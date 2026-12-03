@@ -1666,7 +1666,40 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 actionExtensions[extension.id] = extension
                 _tabs.value.forEach { attachSessionActionDelegate(extension, it.session) }
                 runCatching { extension.setActionDelegate(actionDelegate(null)) }
+                attachTabDelegate(extension)
             }
+    }
+
+    /**
+     * 接住扩展的 tabs 接口。
+     *
+     * 篡改猴「寻找新脚本」、部分扩展的「打开设置」都走 browser.tabs.create，
+     * 不注册这个委托时 Gecko 会直接抛 “tabs.create is not supported”，
+     * 表现就是点了完全没反应。
+     */
+    private fun attachTabDelegate(extension: WebExtension) {
+        runCatching {
+            extension.setTabDelegate(object : WebExtension.TabDelegate {
+                override fun onNewTab(
+                    source: WebExtension,
+                    createDetails: WebExtension.CreateTabDetails
+                ): GeckoResult<GeckoSession>? {
+                    val url = createDetails.url?.takeIf { it.isNotBlank() } ?: return null
+                    val incognito = selected?.incognito == true
+                    val (session, id) = createSession(incognito)
+                    runCatching { session.open(runtime) }
+                    _tabs.value = _tabs.value + BrowserTab(id, session, incognito)
+                    _selectedId.value = id
+                    mainHandler.post { runCatching { session.loadUri(url) } }
+                    return GeckoResult.fromValue(session)
+                }
+
+                override fun onOpenOptionsPage(source: WebExtension) {
+                    val url = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
+                    openExtensionPage(url)
+                }
+            })
+        }
     }
 
     private fun attachSessionActionDelegate(extension: WebExtension, session: GeckoSession) {
