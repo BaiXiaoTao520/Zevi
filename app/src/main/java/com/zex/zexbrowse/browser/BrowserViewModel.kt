@@ -1695,6 +1695,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     if (url.startsWith("moz-extension://", ignoreCase = true)) {
                         dismissExtensionPopup()
                         openExtensionPage(url)
+                        // 通知界面切到专属扩展页，否则面板关了却停在原页面，看起来像「点了只收缩」
+                        extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
                         return null
                     }
                     val incognito = selected?.incognito == true
