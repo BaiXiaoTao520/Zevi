@@ -1786,7 +1786,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun openExtensionPopup(extension: WebExtension, source: GeckoSession?): GeckoResult<GeckoSession>? {
         val installed = actionExtensions[extension.id] ?: return null
         val tab = selected ?: return null
-        if (source != null && source !== tab.session) return null
+        // 不校验 source：用过扩展专属页/上一个弹窗之后，Gecko 回报的来源会话
+        // 可能是那个已关闭的会话，据此拒绝会让面板此后再也打不开
         if (tab.incognito && !installed.metaData.allowedInPrivateBrowsing) return null
         dismissExtensionPopup()
         val settings = GeckoSessionSettings.Builder().usePrivateMode(tab.incognito)
@@ -1794,7 +1795,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val popup = GeckoSession(settings.build())
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
-                if (_extensionPopup.value === session) dismissExtensionPopup()
+                // 扩展在面板里点按钮时经常顺手 window.close()（例如篡改猴「检查更新」），
+                // 自动收起会让用户以为操作失败，还得重新打开一次。
+                // 关闭交给用户：点顶部横条或点面板外部。
             }
         }
         // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
