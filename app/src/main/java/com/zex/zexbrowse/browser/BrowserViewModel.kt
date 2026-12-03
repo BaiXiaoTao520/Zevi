@@ -1639,6 +1639,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val settings = GeckoSessionSettings.Builder().usePrivateMode(incognito)
         if (incognito) settings.contextId(incognitoContextId)
         val session = GeckoSession(settings.build())
+        // 专属页会话也挂上动作委托：否则 Gecko 推送 BrowserAction 更新时
+        // 会因为找不到监听者反复打印 "No listener"
+        actionExtensions.values.forEach { attachSessionActionDelegate(it, session) }
         session.setPromptDelegate(documentPromptDelegate(
             { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
             { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
@@ -1734,6 +1737,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         confirmedExtensionPageEngines.clear()
         _extensionPageSession.value = null
         session?.let { runCatching { it.close() } }
+        // 专属页会话关闭后，Gecko 会把「当前活动会话」留在那个已关闭的会话上，
+        // 日志表现为 No listener for GeckoView:BrowserAction:Update ——
+        // 之后扩展按钮的点击没有承接者，面板再也弹不出来。
+        // 这里把活动会话切回当前标签，并重新挂上动作委托。
+        selected?.let { tab ->
+            runCatching { runtime.webExtensionController.setTabActive(tab.session, true) }
+            actionExtensions.values.forEach { attachSessionActionDelegate(it, tab.session) }
+            publishExtensionActions()
+        }
     }
 
     private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
@@ -1877,6 +1889,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val settings = GeckoSessionSettings.Builder().usePrivateMode(tab.incognito)
         if (tab.incognito) settings.contextId(incognitoContextId)
         val popup = GeckoSession(settings.build())
+        // 弹窗会话同样挂上动作委托，避免 No listener 噪音
+        actionExtensions.values.forEach { attachSessionActionDelegate(it, popup) }
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
                 // 扩展在面板里点按钮时经常顺手 window.close()（例如篡改猴「检查更新」），
@@ -1926,7 +1940,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     /** 用户点了工具栏上的扩展按钮 */
     fun clickExtensionAction(id: String) {
         publishExtensionActions()
-        runCatching { _extensionActions.value[id]?.takeIf { it.enabled != false }?.click() }
+        val tab = selected ?: return
+        val extension = actionExtensions[id] ?: return
+        if (tab.incognito && !extension.metaData.allowedInPrivateBrowsing) return
+        // 兜底一：当前标签的会话可能因为进出扩展专属页而丢了动作委托，这里补挂一次
+        attachSessionActionDelegate(extension, tab.session)
+        // 兜底二：快照里没有这个 id 时（会话切换后可能没刷新到），直接用缓存的动作
+        val action = _extensionActions.value[id] ?: defaultActions[id]?.action
+        android.util.Log.d(
+            "ZexExt",
+            "click id=$id published=${_extensionActions.value.size} fallback=${_extensionActions.value[id] == null} action=${action != null}"
+        )
+        runCatching { action?.takeIf { it.enabled != false }?.click() }
     }
 
     /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
