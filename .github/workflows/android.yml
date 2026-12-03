@@ -338,6 +338,12 @@ jobs:
               delete_flags+=(--cleanup-tag)
             fi
             if gh release delete "${delete_flags[@]}" -- "$tag"; then
+              # --cleanup-tag 在标签删除失败时不会报错，这里对旧版本再兜底删一次；
+              # 当前版本的标签留给后面的签名步骤重建，不动
+              if [ "$tag" != "$RELEASE_TAG" ]; then
+                gh api -X DELETE "repos/{owner}/{repo}/git/refs/tags/$tag" >/dev/null 2>&1 \
+                  || echo "标签 $tag 不存在或已删除"
+              fi
               continue
             fi
             if [ "$tag" != "$RELEASE_TAG" ]; then
