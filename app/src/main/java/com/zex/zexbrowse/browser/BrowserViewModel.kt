@@ -1440,6 +1440,60 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         "zex-compliance@zexbrowse"
     )
 
+    private var extensionUpdateCompletion: GeckoResult<Unit>? = null
+
+    /**
+     * 检查并应用扩展更新。
+     *
+     * GeckoView 没有「只检查不更新」的接口，update() 会直接下载并安装新版本，
+     * 所以界面上先让用户确认，再调用这里。
+     */
+    fun updateExtensions(extensions: List<WebExtension>, onDone: (Int) -> Unit) {
+        if (extensions.isEmpty()) {
+            onDone(0)
+            return
+        }
+        val controller = runtime.webExtensionController
+        if (controller.promptDelegate != null) {
+            onDone(0)
+            return
+        }
+        val delegate = object : WebExtensionController.PromptDelegate {
+            override fun onUpdatePrompt(
+                extension: WebExtension,
+                newPermissions: Array<String>,
+                newOrigins: Array<String>,
+                newDataCollectionPermissions: Array<String>
+            ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(AllowOrDeny.DENY)
+        }
+        // The batch confirmation does not show new permissions, so deny those requests explicitly.
+        if (runCatching { controller.setPromptDelegate(delegate) }.isFailure) {
+            onDone(0)
+            return
+        }
+        val completion = GeckoResult<Unit>()
+        extensionUpdateCompletion = completion
+        val remaining = java.util.concurrent.atomic.AtomicInteger(extensions.size)
+        val updated = java.util.concurrent.atomic.AtomicInteger(0)
+        fun finish() {
+            if (remaining.decrementAndGet() == 0) {
+                if (controller.promptDelegate === delegate) controller.setPromptDelegate(null)
+                extensionUpdateCompletion = null
+                completion.complete(Unit)
+                onDone(updated.get())
+            }
+        }
+        extensions.forEach { extension ->
+            val before = extension.metaData.version
+            runCatching {
+                controller.update(extension).accept({ result ->
+                    if (result != null && result.metaData.version != before) updated.incrementAndGet()
+                    finish()
+                }, { finish() })
+            }.onFailure { finish() }
+        }
+    }
+
     /** 列出用户安装的扩展（不含内置扩展） */
     fun loadInstalledExtensions(onResult: (Result<List<WebExtension>>) -> Unit) {
         fun listFailure(cause: Throwable?) =
@@ -1825,7 +1879,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun openExtensionPopup(extension: WebExtension, source: GeckoSession?): GeckoResult<GeckoSession>? {
         val installed = actionExtensions[extension.id] ?: return null
         val tab = selected ?: return null
-        if (source != null && source !== tab.session) return null
+        // 不校验 source：用过扩展专属页/上一个弹窗之后，Gecko 回报的来源会话
+        // 可能是那个已关闭的会话，据此拒绝会让面板此后再也打不开
         if (tab.incognito && !installed.metaData.allowedInPrivateBrowsing) return null
         dismissExtensionPopup()
         val settings = GeckoSessionSettings.Builder().usePrivateMode(tab.incognito)
@@ -1833,7 +1888,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val popup = GeckoSession(settings.build())
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
-                dismissExtensionPopup(session)
+                // 扩展在面板里点按钮时经常顺手 window.close()（例如篡改猴「检查更新」），
+                // 自动收起会让用户以为操作失败，还得重新打开一次。
+                // 关闭交给用户：点顶部横条或点面板外部。
             }
         }
         // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
@@ -1902,6 +1959,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         allowPrivate: Boolean,
         onResult: (WebExtension?) -> Unit
     ) {
+        // Keep ownership of the confirmed package until the update releases the delegate.
+        extensionUpdateCompletion?.let { completion ->
+            completion.accept({ installExtensionPackage(file, expectedId, allowPrivate, onResult) }, null)
+            return
+        }
+
         val controller = runtime.webExtensionController
         if (controller.promptDelegate != null) {
             file.delete()
