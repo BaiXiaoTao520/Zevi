@@ -1450,15 +1450,36 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             onDone(0)
             return
         }
+        val controller = runtime.webExtensionController
+        if (controller.promptDelegate != null) {
+            onDone(0)
+            return
+        }
+        val delegate = object : WebExtensionController.PromptDelegate {
+            override fun onUpdatePrompt(
+                extension: WebExtension,
+                newPermissions: Array<String>,
+                newOrigins: Array<String>,
+                newDataCollectionPermissions: Array<String>
+            ): GeckoResult<AllowOrDeny> = GeckoResult.fromValue(AllowOrDeny.DENY)
+        }
+        // The batch confirmation does not show new permissions, so deny those requests explicitly.
+        if (runCatching { controller.setPromptDelegate(delegate) }.isFailure) {
+            onDone(0)
+            return
+        }
         val remaining = java.util.concurrent.atomic.AtomicInteger(extensions.size)
         val updated = java.util.concurrent.atomic.AtomicInteger(0)
         fun finish() {
-            if (remaining.decrementAndGet() == 0) onDone(updated.get())
+            if (remaining.decrementAndGet() == 0) {
+                if (controller.promptDelegate === delegate) controller.setPromptDelegate(null)
+                onDone(updated.get())
+            }
         }
         extensions.forEach { extension ->
             val before = extension.metaData.version
             runCatching {
-                runtime.webExtensionController.update(extension).accept({ result ->
+                controller.update(extension).accept({ result ->
                     if (result != null && result.metaData.version != before) updated.incrementAndGet()
                     finish()
                 }, { finish() })

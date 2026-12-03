@@ -3343,7 +3343,10 @@ private fun ExtensionsScreen(
             onDismissRequest = { if (!updating) showUpdateSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp).padding(bottom = 24.dp)
+            ) {
                 Text(
                     stringResource(R.string.extensions_check_updates),
                     style = MaterialTheme.typography.titleMedium
@@ -3361,7 +3364,7 @@ private fun ExtensionsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            ext.metaData.name,
+                            ext.metaData.name ?: ext.id,
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
