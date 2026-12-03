@@ -13,6 +13,7 @@ import java.io.File
  *
  * 已停止对以下设备的支持：
  * - 华为系：EMUI、HarmonyOS（含纯血鸿蒙的卓易通兼容层）、Hi 畅享、Hi nova 与 nova 系列
+ * - 魅族系：Flyme、Flyme AIOS（含魅蓝 mblu 子品牌）
  *
  * vivo / iQOO（Funtouch OS、OriginOS，含国内与海外版）已恢复支持，不再做任何识别与拦截。
  *
@@ -25,7 +26,7 @@ import java.io.File
 object UnsupportedSystem {
 
     /** 返回不受支持的系统名称；受支持时返回 null。 */
-    fun detect(): String? = detectHuawei()
+    fun detect(): String? = detectHuawei() ?: detectMeizu()
 
     private fun detectHuawei(): String? {
         // 荣耀已独立，其设备（含分家前跑 EMUI 的老机型）不在停止支持范围内
@@ -69,6 +70,35 @@ object UnsupportedSystem {
         if (isHuaweiFamily(brand, manufacturer) && NOVA.containsMatchIn(name)) return "nova"
 
         return null
+    }
+
+    /**
+     * 魅族系：Flyme 与 Flyme AIOS。
+     *
+     * 判定依据：
+     * - 品牌/厂商为 Meizu 或 mblu（魅蓝子品牌）
+     * - Flyme 专属属性非空（ro.build.flyme.version / ro.flyme.version / ro.flyme.published）
+     * - display id 里带 Flyme 字样
+     *
+     * AIOS 是 Flyme 的后续形态，属性里可能体现为 Flyme AIOS 或独立的 aios 标识。
+     */
+    private fun detectMeizu(): String? {
+        val brand = readProp("ro.product.brand") ?: ""
+        val manufacturer = readProp("ro.product.manufacturer") ?: ""
+        val displayId = readProp("ro.build.display.id") ?: ""
+        val flyme = readProp("ro.build.flyme.version")
+            ?: readProp("ro.flyme.version")
+            ?: readProp("ro.flyme.published")
+
+        val isMeizu = brand.equals("Meizu", true) || manufacturer.equals("Meizu", true) ||
+            brand.equals("mblu", true) || manufacturer.equals("mblu", true)
+        val isFlyme = flyme != null || displayId.contains("flyme", true)
+        if (!isMeizu && !isFlyme) return null
+
+        val aios = displayId.contains("aios", true) ||
+            (flyme?.contains("aios", true) == true) ||
+            readProp("ro.build.version.aios") != null
+        return if (aios) "Flyme AIOS" else "Flyme"
     }
 
     /** 荣耀设备：分家后 manufacturer 为 HONOR，分家前 brand 仍写作 HONOR */
