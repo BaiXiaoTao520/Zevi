@@ -167,6 +167,10 @@ jobs:
             [ -z "$tag" ] && continue
             echo "删除旧 Pre-release：$tag"
             gh release delete "$tag" --yes --cleanup-tag || echo "删除 $tag 失败，跳过"
+            # --cleanup-tag 只在删除成功时顺带清标签，失败时标签会残留；
+            # 这里再显式删一次远端标签，保证列表和标签两边都干净
+            gh api -X DELETE "repos/{owner}/{repo}/git/refs/tags/$tag" >/dev/null 2>&1 \
+              || echo "标签 $tag 不存在或已删除"
           done <<< "$TAGS"
           echo "清理步骤结束"
 
