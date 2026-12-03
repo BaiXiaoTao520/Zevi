@@ -1604,6 +1604,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     }
                     return null
                 }
+
+                override fun onLoadRequest(
+                    session: GeckoSession,
+                    request: GeckoSession.NavigationDelegate.LoadRequest
+                ): GeckoResult<AllowOrDeny>? {
+                    // mailto: / tel: / intent: 这类地址浏览器打不开，
+                    // 不转交系统应用的话点下去同样毫无反应
+                    val uri = request.uri
+                    if (uri.isExternalAppUri()) {
+                        if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
+                        return GeckoResult.fromValue(AllowOrDeny.DENY)
+                    }
+                    return null
+                }
             }
             session.open(runtime)
             pendingExtensionPageUrl = url
@@ -1733,6 +1747,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             ): GeckoResult<GeckoSession>? {
                 // 延后一轮主线程再改地址，避免和 Gecko 自身的导航流程打架
                 mainHandler.post { runCatching { session.loadUri(uri) } }
+                return null
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                // 与专属扩展页一致：mailto / tel / intent 交给系统应用
+                val uri = request.uri
+                if (uri.isExternalAppUri()) {
+                    if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
                 return null
             }
         }
