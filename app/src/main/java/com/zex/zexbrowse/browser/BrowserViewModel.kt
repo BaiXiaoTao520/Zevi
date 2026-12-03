@@ -1680,6 +1680,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         confirmedExtensionPageEngines.clear()
         _extensionPageSession.value = null
         session?.let { runCatching { it.close() } }
+        // 专属页会话关闭后，Gecko 会把「当前活动会话」留在那个已关闭的会话上，
+        // 日志表现为 No listener for GeckoView:BrowserAction:Update ——
+        // 之后扩展按钮的点击没有承接者，面板再也弹不出来。
+        // 这里把活动会话切回当前标签，并重新挂上动作委托。
+        selected?.let { tab ->
+            runCatching { runtime.webExtensionController.setTabActive(tab.session, true) }
+            actionExtensions.values.forEach { attachSessionActionDelegate(it, tab.session) }
+            publishExtensionActions()
+        }
     }
 
     private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
