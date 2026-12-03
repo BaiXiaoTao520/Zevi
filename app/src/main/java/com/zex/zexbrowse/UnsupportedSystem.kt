@@ -92,8 +92,10 @@ object UnsupportedSystem {
 
         val isMeizu = brand.equals("Meizu", true) || manufacturer.equals("Meizu", true) ||
             brand.equals("mblu", true) || manufacturer.equals("mblu", true)
-        val isFlyme = flyme != null || displayId.contains("flyme", true)
-        if (!isMeizu && !isFlyme) return null
+        // 品牌不是魅族、也没有 Flyme 专属属性时一律放行：
+        // display id 里出现 flyme 字样可能只是机型名或第三方 ROM 的自述，
+        // 单凭这一点拦设备容易误伤
+        if (!isMeizu && flyme == null) return null
 
         // Flyme AIOS：display id 或版本属性里带 AIOS 字样即判定
         val aios = displayId.contains("aios", true) ||
