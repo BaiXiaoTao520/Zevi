@@ -2705,6 +2705,7 @@ private fun ExtensionQuickSheet(
 @Composable
 private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit, onBack: () -> Unit) {
     val session by viewModel.extensionPageSession.collectAsState()
+    val restriction by viewModel.extensionPageRestriction.collectAsState()
     val current = session
     Scaffold(topBar = {
         TopAppBar(
@@ -2745,6 +2746,18 @@ private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit,
                         onRelease = { it.releaseSession() }
                     )
                     DocumentPromptHost(viewModel, extensionPage = true)
+                    restriction?.let { request ->
+                        ComplianceConfirmView(
+                            url = request.url,
+                            host = request.host,
+                            onBackHome = {
+                                viewModel.closeExtensionPage()
+                                onHome()
+                            },
+                            onContinue = { viewModel.continueToExtensionPageRestriction(request) },
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
                 }
             }
         }
@@ -3309,6 +3322,18 @@ private fun ExtensionsScreen(
                         }
                     }
                 )
+            }
+            item {
+                // 页面版底部入口：更多扩展去 AMO 自己找
+                TextButton(
+                    onClick = {
+                        viewModel.newTab(initialUrl = "https://addons.mozilla.org/")
+                        onOpenBrowser()
+                    },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Text(stringResource(R.string.extensions_store_hint))
+                }
             }
         }
     }
