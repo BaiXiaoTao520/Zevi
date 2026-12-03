@@ -2931,8 +2931,7 @@ private fun ExtensionDetailScreen(
                         onClick = {
                             if (!optionsUrl.isNullOrBlank()) {
                                 // 走专属浏览页：不混进普通标签，卡住时能强制退出
-                                viewModel.openExtensionPage(optionsUrl)
-                                onOpenExtensionPage()
+                                if (viewModel.openExtensionPage(optionsUrl)) onOpenExtensionPage()
                             } else {
                                 Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
                             }

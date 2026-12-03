@@ -14,7 +14,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import com.zex.zexbrowse.ui.CrashScreen
 import com.zex.zexbrowse.ui.ZeviApp
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.net.URLDecoder
@@ -25,11 +24,6 @@ object ExternalLinkDiagnostics {
 }
 
 class MainActivity : ComponentActivity() {
-
-    companion object {
-        /** 崩溃后拉起的实例带这个标记：只展示崩溃页 */
-        const val EXTRA_CRASH = "zevi.crash.report"
-    }
 
     // 外部应用跳转过来的链接。用带自增序号的 StateFlow 传递：
     // 即使两次收到完全相同的链接、或在极短时序内连续到达，也能被可靠消费，不会丢失。
@@ -68,17 +62,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // 最早安装崩溃捕获（Application.onCreate 通常已装，这里幂等再装一次，确保万无一失）
         CrashReporter.install(this)
-        // 崩溃后被拉起的实例：只显示崩溃专属页，不再启动浏览器
-        if (intent?.getBooleanExtra(EXTRA_CRASH, false) == true) {
-            CrashReporter.markStarted(this)
-            setContent {
-                CrashScreen(CrashReporter.readLast(this).orEmpty()) { finishAffinity() }
-            }
-            return
-        }
         // 上次启动如果在「启动阶段」就崩了（标记没有被成功启动清除），
         // 这次不再盲目再次启动（否则就是无限闪退），而是直接把上次的崩溃日志展示出来。
         if (CrashReporter.didCrashLastBoot(this)) {
+            CrashReporter.recordAbnormalExit(this)
             CrashReporter.markStarted(this) // 清除标记，下次重试正常启动
             showBootCrashScreen()
             return
@@ -96,8 +83,6 @@ class MainActivity : ComponentActivity() {
             consumeViewIntent(intent)
             // 帧率优化：向系统请求设备支持的最高刷新率，让滚动/动画/页面合成以更高帧率运行。
             requestMaxRefreshRate()
-            // 上次若异常终止（含原生崩溃）先补一条记录，再打本次启动标记
-            CrashReporter.recordAbnormalExit(this)
             // 真正进入组合前才打启动标记：未受支持系统提前 return 时不会留下标记
             CrashReporter.markBoot(this)
             // Do not compose the browser or open sessions before filtering is enabled.
