@@ -1639,6 +1639,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val settings = GeckoSessionSettings.Builder().usePrivateMode(incognito)
         if (incognito) settings.contextId(incognitoContextId)
         val session = GeckoSession(settings.build())
+        // 专属页会话也挂上动作委托：否则 Gecko 推送 BrowserAction 更新时
+        // 会因为找不到监听者反复打印 "No listener"
+        actionExtensions.values.forEach { attachSessionActionDelegate(it, session) }
         session.setPromptDelegate(documentPromptDelegate(
             { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
             { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
@@ -1886,6 +1889,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val settings = GeckoSessionSettings.Builder().usePrivateMode(tab.incognito)
         if (tab.incognito) settings.contextId(incognitoContextId)
         val popup = GeckoSession(settings.build())
+        // 弹窗会话同样挂上动作委托，避免 No listener 噪音
+        actionExtensions.values.forEach { attachSessionActionDelegate(it, popup) }
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
                 // 扩展在面板里点按钮时经常顺手 window.close()（例如篡改猴「检查更新」），
