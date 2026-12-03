@@ -166,7 +166,13 @@ jobs:
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             echo "删除旧 Pre-release：$tag"
-            gh release delete "$tag" --yes --cleanup-tag || echo "删除 $tag 失败，跳过"
+            # 仅在 Release 删除成功后清理远端标签，避免移除仍在使用的标签。
+            if ! gh release delete --yes -- "$tag"; then
+              echo "删除 Release $tag 失败，保留标签"
+              continue
+            fi
+            gh api -X DELETE "repos/{owner}/{repo}/git/refs/tags/$tag" >/dev/null 2>&1 \
+              || echo "删除远端标签 $tag 失败"
           done <<< "$TAGS"
           echo "清理步骤结束"
 
@@ -328,16 +334,16 @@ jobs:
           while IFS= read -r tag; do
             [ -z "$tag" ] && continue
             echo "删除旧 Pre-release：$tag"
-            delete_flags=(--yes)
-            # 当前标签由后面的签名步骤替换，避免把标签删除失败误判成 Release 删除失败。
-            if [ "$tag" != "$RELEASE_TAG" ]; then
-              delete_flags+=(--cleanup-tag)
-            fi
-            if gh release delete "${delete_flags[@]}" -- "$tag"; then
+            if gh release delete --yes -- "$tag"; then
+              # Release 删除成功后单独清理旧标签，当前标签留给后面的签名步骤替换。
+              if [ "$tag" != "$RELEASE_TAG" ]; then
+                gh api -X DELETE "repos/{owner}/{repo}/git/refs/tags/$tag" >/dev/null 2>&1 \
+                  || echo "删除远端标签 $tag 失败"
+              fi
               continue
             fi
             if [ "$tag" != "$RELEASE_TAG" ]; then
-              echo "删除 $tag 失败，跳过"
+              echo "删除 Release $tag 失败，保留标签"
               continue
             fi
 
