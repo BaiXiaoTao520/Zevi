@@ -7,6 +7,8 @@
 package com.zex.zexbrowse
 
 import android.content.Context
+import android.content.Intent
+import android.os.Process
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
@@ -60,21 +62,18 @@ object CrashReporter {
             // 先拉起崩溃专属页，再结束当前进程：
             // 直接退出的话用户只看到闪回桌面，连原因都没机会看
             val relaunched = runCatching {
-                val intent = android.content.Intent(app, com.zex.zexbrowse.MainActivity::class.java)
-                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                    .putExtra(com.zex.zexbrowse.MainActivity.EXTRA_CRASH, true)
+                val intent = Intent(app, CrashReportActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                 app.startActivity(intent)
                 true
             }.getOrDefault(false)
             if (relaunched) {
-                // 给新进程一点时间接管，再结束当前进程
-                Thread.sleep(400)
-                android.os.Process.killProcess(android.os.Process.myPid())
+                Process.killProcess(Process.myPid())
                 kotlin.system.exitProcess(10)
             } else if (previous != null) {
                 previous.uncaughtException(thread, throwable)
             } else {
-                android.os.Process.killProcess(android.os.Process.myPid())
+                Process.killProcess(Process.myPid())
                 kotlin.system.exitProcess(10)
             }
         }

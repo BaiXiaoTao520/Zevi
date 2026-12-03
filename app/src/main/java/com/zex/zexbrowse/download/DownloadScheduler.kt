@@ -168,8 +168,8 @@ class DownloadScheduler(private val context: Context) {
      */
     suspend fun delete(id: String, uri: String, deleteFile: Boolean) {
         workManager.cancelAllWorkByTag(id)
-        database.downloadDao().delete(id)
         if (deleteFile) withContext(Dispatchers.IO) { deleteTarget(Uri.parse(uri)) }
+        database.downloadDao().delete(id)
     }
 
     /**

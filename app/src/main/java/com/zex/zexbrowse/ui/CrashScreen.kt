@@ -2,18 +2,18 @@ package com.zex.zexbrowse.ui
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.weight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -95,14 +95,7 @@ fun CrashScreen(log: String, onExit: () -> Unit) {
                 }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/BaiXiaoTao520/Zevi/issues"))
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        }
-                    },
+                    onClick = { openCrashFeedback(context) },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(stringResource(R.string.crash_screen_issues))
@@ -113,5 +106,22 @@ fun CrashScreen(log: String, onExit: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+private fun openCrashFeedback(context: Context) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/BaiXiaoTao520/Zevi/issues"))
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val opened = context.packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+        .asSequence()
+        .map { it.activityInfo }
+        .filter { it.packageName != context.packageName }
+        .any { activity ->
+            val external = Intent(intent).setComponent(ComponentName(activity.packageName, activity.name))
+            runCatching { context.startActivity(external) }.isSuccess
+        }
+    if (!opened) {
+        Toast.makeText(context, R.string.toast_no_app, Toast.LENGTH_LONG).show()
     }
 }

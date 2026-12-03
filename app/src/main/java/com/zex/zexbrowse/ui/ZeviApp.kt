@@ -1050,45 +1050,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
     val extensionPopup by browserViewModel.extensionPopup.collectAsState()
-    // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
-    // 顶部留出拖动手柄的位置，避免误触把面板拖掉
-    extensionPopup?.let { session ->
-        val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        val popupScope = rememberCoroutineScope()
-        val closePopup: () -> Unit = {
-            popupScope.launch {
-                runCatching { popupSheetState.hide() }
-                browserViewModel.dismissExtensionPopup()
-            }
-        }
-        ModalBottomSheet(
-            onDismissRequest = browserViewModel::dismissExtensionPopup,
-            sheetState = popupSheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-            // 容器色跟随主题：扩展页面本身可能是白底，顶部留白会显得刺眼
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            // 关闭手势只留给顶部手柄：不禁用的话，扩展页面里上下滑动
-            // 会被底部面板的嵌套滚动接管，表现为「页面滑不动、面板跟着缩」
-            sheetGesturesEnabled = false,
-            dragHandle = {
-                // 手柄本身仍可点按收起，保留一个不依赖滑动的出口
-                Box(
-                    Modifier.fillMaxWidth().height(28.dp).clickable(onClick = closePopup),
-                    contentAlignment = Alignment.Center
-                ) {
-                    BottomSheetDefaults.DragHandle()
-                }
-            }
-        ) {
-            key(session) {
-                AndroidView(
-                    factory = { GeckoView(it).apply { setSession(session) } },
-                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
-                    onRelease = { it.releaseSession() }
-                )
-            }
-        }
-    }
     browserViewModel.securityMode = settings.securityMode
     browserViewModel.syncSettings(settings)
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1135,7 +1096,11 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 导航方向：true=前进（入栈），false=后退（出栈）。
     // 不能靠比较栈深度推断（状态更新时序不可靠），而是在导航时显式记录。
     var navForward by remember { mutableStateOf(true) }
-    val page = navStack.last()
+    val pageEntry = navStack
+    val page = pageEntry.last()
+    // AnimatedContent keeps outgoing screens alive after the navigation stack changes.
+    fun ownsExtensionPage(entry: List<Page> = navStack): Boolean =
+        entry.last() == Page.EXTENSION_PAGE && navStack === entry
     val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
     val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
     // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
@@ -1155,7 +1120,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         browserViewModel.extensionNavigation.collect { event ->
             when {
                 event == BrowserViewModel.ExtensionNavigation.FOREGROUND_TAB &&
-                    navStack.last() == Page.EXTENSION_PAGE -> openBrowser()
+                    ownsExtensionPage() -> openBrowser()
                 event == BrowserViewModel.ExtensionNavigation.OPTIONS_PAGE &&
                     navStack.last() != Page.EXTENSION_PAGE -> navigate(Page.EXTENSION_PAGE)
             }
@@ -1498,6 +1463,45 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     }
 
     MaterialExpressiveTheme(colorScheme = colorScheme) {
+        // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
+        // 顶部留出拖动手柄的位置，避免误触把面板拖掉
+        val session = extensionPopup
+        if (session != null) key(session) {
+            val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            val popupScope = rememberCoroutineScope()
+            val closePopup: () -> Unit = {
+                popupScope.launch {
+                    runCatching { popupSheetState.hide() }
+                    browserViewModel.dismissExtensionPopup(session)
+                }
+            }
+            ModalBottomSheet(
+                onDismissRequest = { browserViewModel.dismissExtensionPopup(session) },
+                sheetState = popupSheetState,
+                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+                // 容器色跟随主题：扩展页面本身可能是白底，顶部留白会显得刺眼
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                // 关闭手势只留给顶部手柄：不禁用的话，扩展页面里上下滑动
+                // 会被底部面板的嵌套滚动接管，表现为「页面滑不动、面板跟着缩」
+                sheetGesturesEnabled = false,
+                dragHandle = {
+                    // 手柄本身仍可点按收起，保留一个不依赖滑动的出口
+                    Box(
+                        Modifier.fillMaxWidth().height(28.dp).clickable(onClick = closePopup),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        BottomSheetDefaults.DragHandle()
+                    }
+                }
+            ) {
+                AndroidView(
+                    factory = { GeckoView(it).apply { setSession(session) } },
+                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
+                    onRelease = { it.releaseSession() }
+                )
+            }
+        }
+
         CompositionLocalProvider(LocalVibrantTheme provides isVibrantTheme(settings.colorTheme)) {
         Surface {
             Box(Modifier.fillMaxSize()) {
@@ -1526,6 +1530,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         if (canPreviewTarget) {
                             PageContent(
                                 destination = backTarget,
+                                ownsExtensionPage = { false },
                                 extensionDetailId = extensionDetailId,
                                 onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
@@ -1614,6 +1619,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         ) { destination ->
                             PageContent(
                                 destination = destination,
+                                ownsExtensionPage = { ownsExtensionPage(pageEntry) },
                                 extensionDetailId = extensionDetailId,
                                 onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
@@ -1745,6 +1751,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 @Composable
 private fun PageContent(
     destination: Page,
+    ownsExtensionPage: () -> Boolean,
     extensionDetailId: String?,
     onExtensionDetailIdChange: (String) -> Unit,
     settings: BrowserSettings,
@@ -1855,6 +1862,7 @@ private fun PageContent(
         )
         Page.EXTENSION_PAGE -> ExtensionPageScreen(
             viewModel = browserViewModel,
+            ownsNavigationEntry = ownsExtensionPage,
             onHome = resetToHome,
             onBack = goBack
         )
@@ -2683,7 +2691,12 @@ private fun ExtensionQuickSheet(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit, onBack: () -> Unit) {
+private fun ExtensionPageScreen(
+    viewModel: BrowserViewModel,
+    ownsNavigationEntry: () -> Boolean,
+    onHome: () -> Unit,
+    onBack: () -> Unit
+) {
     val session by viewModel.extensionPageSession.collectAsState()
     val restriction by viewModel.extensionPageRestriction.collectAsState()
     val current = session
@@ -2692,7 +2705,7 @@ private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit,
     var hadSession by remember { mutableStateOf(false) }
     LaunchedEffect(current) {
         if (current != null) hadSession = true
-        else if (hadSession) onBack()
+        else if (hadSession && ownsNavigationEntry()) onBack()
     }
     Scaffold(topBar = {
         TopAppBar(
@@ -2931,8 +2944,7 @@ private fun ExtensionDetailScreen(
                         onClick = {
                             if (!optionsUrl.isNullOrBlank()) {
                                 // 走专属浏览页：不混进普通标签，卡住时能强制退出
-                                viewModel.openExtensionPage(optionsUrl)
-                                onOpenExtensionPage()
+                                if (viewModel.openExtensionPage(optionsUrl)) onOpenExtensionPage()
                             } else {
                                 Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
                             }
