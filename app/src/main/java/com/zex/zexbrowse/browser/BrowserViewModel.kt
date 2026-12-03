@@ -1689,10 +1689,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     source: WebExtension,
                     createDetails: WebExtension.CreateTabDetails
                 ): GeckoResult<GeckoSession>? {
-                    if (createDetails.url.isNullOrBlank()) return null
+                    if (createDetails.url?.isBlank() == true) return null
                     val incognito = selected?.incognito == true
                     val (session, id) = createSession(incognito)
-                    // GeckoView opens the returned session and loads the requested URL.
+                    // GeckoView opens the returned session and loads the URL, defaulting to about:blank.
                     _tabs.value = _tabs.value + BrowserTab(id, session, incognito)
                     if (createDetails.active != false) {
                         _selectedId.value = id

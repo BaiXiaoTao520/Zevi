@@ -1138,7 +1138,11 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 导航方向：true=前进（入栈），false=后退（出栈）。
     // 不能靠比较栈深度推断（状态更新时序不可靠），而是在导航时显式记录。
     var navForward by remember { mutableStateOf(true) }
-    val page = navStack.last()
+    val pageEntry = navStack
+    val page = pageEntry.last()
+    // AnimatedContent keeps outgoing screens alive after the navigation stack changes.
+    fun ownsExtensionPage(entry: List<Page> = navStack): Boolean =
+        entry.last() == Page.EXTENSION_PAGE && navStack === entry
     val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
     val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
     // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
@@ -1158,7 +1162,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         browserViewModel.extensionNavigation.collect { event ->
             when {
                 event == BrowserViewModel.ExtensionNavigation.FOREGROUND_TAB &&
-                    navStack.last() == Page.EXTENSION_PAGE -> openBrowser()
+                    ownsExtensionPage() -> openBrowser()
                 event == BrowserViewModel.ExtensionNavigation.OPTIONS_PAGE &&
                     navStack.last() != Page.EXTENSION_PAGE -> navigate(Page.EXTENSION_PAGE)
             }
@@ -1529,6 +1533,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         if (canPreviewTarget) {
                             PageContent(
                                 destination = backTarget,
+                                ownsExtensionPage = { false },
                                 extensionDetailId = extensionDetailId,
                                 onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
@@ -1617,6 +1622,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         ) { destination ->
                             PageContent(
                                 destination = destination,
+                                ownsExtensionPage = { ownsExtensionPage(pageEntry) },
                                 extensionDetailId = extensionDetailId,
                                 onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
@@ -1775,6 +1781,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 @Composable
 private fun PageContent(
     destination: Page,
+    ownsExtensionPage: () -> Boolean,
     extensionDetailId: String?,
     onExtensionDetailIdChange: (String) -> Unit,
     settings: BrowserSettings,
@@ -1885,6 +1892,7 @@ private fun PageContent(
         )
         Page.EXTENSION_PAGE -> ExtensionPageScreen(
             viewModel = browserViewModel,
+            ownsNavigationEntry = ownsExtensionPage,
             onHome = resetToHome,
             onBack = goBack
         )
@@ -2713,7 +2721,12 @@ private fun ExtensionQuickSheet(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit, onBack: () -> Unit) {
+private fun ExtensionPageScreen(
+    viewModel: BrowserViewModel,
+    ownsNavigationEntry: () -> Boolean,
+    onHome: () -> Unit,
+    onBack: () -> Unit
+) {
     val session by viewModel.extensionPageSession.collectAsState()
     val restriction by viewModel.extensionPageRestriction.collectAsState()
     val current = session
@@ -2722,7 +2735,7 @@ private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit,
     var hadSession by remember { mutableStateOf(false) }
     LaunchedEffect(current) {
         if (current != null) hadSession = true
-        else if (hadSession) onBack()
+        else if (hadSession && ownsNavigationEntry()) onBack()
     }
     Scaffold(topBar = {
         TopAppBar(
