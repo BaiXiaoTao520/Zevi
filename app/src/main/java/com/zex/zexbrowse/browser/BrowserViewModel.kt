@@ -1439,6 +1439,33 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     )
 
     /** 列出用户安装的扩展（不含内置扩展） */
+    /**
+     * 检查并应用扩展更新。
+     *
+     * GeckoView 没有「只检查不更新」的接口，update() 会直接下载并安装新版本，
+     * 所以界面上先让用户确认，再调用这里。
+     */
+    fun updateExtensions(extensions: List<WebExtension>, onDone: (Int) -> Unit) {
+        if (extensions.isEmpty()) {
+            onDone(0)
+            return
+        }
+        val remaining = java.util.concurrent.atomic.AtomicInteger(extensions.size)
+        val updated = java.util.concurrent.atomic.AtomicInteger(0)
+        fun finish() {
+            if (remaining.decrementAndGet() == 0) onDone(updated.get())
+        }
+        extensions.forEach { extension ->
+            val before = extension.metaData.version
+            runCatching {
+                runtime.webExtensionController.update(extension).accept({ result ->
+                    if (result != null && result.metaData.version != before) updated.incrementAndGet()
+                    finish()
+                }, { finish() })
+            }.onFailure { finish() }
+        }
+    }
+
     fun loadInstalledExtensions(onResult: (Result<List<WebExtension>>) -> Unit) {
         fun listFailure(cause: Throwable?) =
             Result.failure<List<WebExtension>>(cause ?: IllegalStateException("GeckoView extension list failed"))

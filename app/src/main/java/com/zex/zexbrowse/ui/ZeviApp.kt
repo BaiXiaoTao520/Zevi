@@ -3050,6 +3050,8 @@ private fun ExtensionsScreen(
     var installingSlug by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<PendingExtensionInstall?>(null) }
     var latestRefresh by remember { mutableStateOf(0L) }
+    var showUpdateSheet by remember { mutableStateOf(false) }
+    var updating by remember { mutableStateOf(false) }
     val changedSinceRefresh = remember { mutableSetOf<String>() }
 
     DisposableEffect(Unit) {
@@ -3208,6 +3210,16 @@ private fun ExtensionsScreen(
                 }
             }
             item { SectionHeader(stringResource(R.string.extensions_installed)) }
+            if (installed.isNotEmpty()) {
+                item {
+                    TextButton(
+                        onClick = { showUpdateSheet = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.extensions_check_updates))
+                    }
+                }
+            }
             if (listFailed) {
                 item {
                     Text(stringResource(R.string.extensions_list_failed))
@@ -3320,6 +3332,71 @@ private fun ExtensionsScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
                 ) {
                     Text(stringResource(R.string.extensions_store_hint))
+                }
+            }
+        }
+    }
+
+    // 检查扩展更新：先确认再更新，避免后台悄悄替换扩展
+    if (showUpdateSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { if (!updating) showUpdateSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
+                Text(
+                    stringResource(R.string.extensions_check_updates),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    stringResource(R.string.extensions_update_sheet_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(12.dp))
+                installed.forEach { ext ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            ext.metaData.name,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            ext.metaData.version.orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { if (!updating) showUpdateSheet = false }) {
+                        Text(stringResource(R.string.extensions_update_cancel))
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            if (updating) return@Button
+                            updating = true
+                            viewModel.updateExtensions(installed) { count ->
+                                updating = false
+                                showUpdateSheet = false
+                                Toast.makeText(
+                                    context,
+                                    context.getString(R.string.extensions_update_done, count),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                refresh()
+                            }
+                        },
+                        enabled = !updating
+                    ) {
+                        Text(stringResource(R.string.extensions_update_confirm))
+                    }
                 }
             }
         }
