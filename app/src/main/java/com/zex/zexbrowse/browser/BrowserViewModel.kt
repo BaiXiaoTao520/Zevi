@@ -1878,7 +1878,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     /** 用户点了工具栏上的扩展按钮 */
     fun clickExtensionAction(id: String) {
         publishExtensionActions()
-        runCatching { _extensionActions.value[id]?.takeIf { it.enabled != false }?.click() }
+        // 兜底一：当前标签的会话可能因为进出扩展专属页而丢了动作委托，这里补挂一次
+        selected?.let { tab -> actionExtensions[id]?.let { attachSessionActionDelegate(it, tab.session) } }
+        // 兜底二：快照里没有这个 id 时（会话切换后可能没刷新到），直接用缓存的动作
+        val action = _extensionActions.value[id] ?: defaultActions[id]?.action
+        android.util.Log.d(
+            "ZexExt",
+            "click id=$id published=${_extensionActions.value.size} fallback=${_extensionActions.value[id] == null} action=${action != null}"
+        )
+        runCatching { action?.takeIf { it.enabled != false }?.click() }
     }
 
     /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
