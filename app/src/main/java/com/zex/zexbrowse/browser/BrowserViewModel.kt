@@ -1586,6 +1586,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             // 扩展页面里的链接大量使用 target=_blank / window.open（例如篡改猴的「寻找新脚本」）。
             // 不接 onNewSession 的话点击完全没反应，用户会以为页面卡死。
             // 这里统一在当前会话里加载，保持单页浏览。
+            // 扩展调 window.close() 时收起这一页，而不是留一个关不掉的空页面
+            session.contentDelegate = object : GeckoSession.ContentDelegate {
+                override fun onCloseRequest(session: GeckoSession) {
+                    if (_extensionPageSession.value === session) closeExtensionPage()
+                }
+            }
             session.navigationDelegate = object : GeckoSession.NavigationDelegate {
                 override fun onNewSession(
                     session: GeckoSession,

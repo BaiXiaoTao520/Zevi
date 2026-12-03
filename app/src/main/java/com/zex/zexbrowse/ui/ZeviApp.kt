@@ -2707,6 +2707,13 @@ private fun ExtensionPageScreen(viewModel: BrowserViewModel, onHome: () -> Unit,
     val session by viewModel.extensionPageSession.collectAsState()
     val restriction by viewModel.extensionPageRestriction.collectAsState()
     val current = session
+    // 扩展自己调 window.close() 后会话会被关掉：这时自动退回上一页，
+    // 而不是留一个空白的扩展页让用户按返回
+    var hadSession by remember { mutableStateOf(false) }
+    LaunchedEffect(current) {
+        if (current != null) hadSession = true
+        else if (hadSession) onBack()
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.extensions_open_options)) },
@@ -3373,14 +3380,8 @@ private fun ExtensionsScreen(
                             enablePrivateBrowsing(extension)
                         }
                         refresh()
-                        // GeckoView 不支持 tabs.create，扩展没法自己开欢迎页。
-                        // 这里由应用代劳：只打开扩展自己的配置页。
-                        // 不回退到作者主页——那是开发者网站，不是配置向导。
-                        val landing = extension.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
-                        if (landing != null) {
-                            viewModel.newTab(initialUrl = landing)
-                            onOpenBrowser()
-                        }
+                        // 不做自动跳转：GeckoView 拿不到扩展自己的欢迎页地址，
+                        // 拿配置页/作者页顶替只会跳错地方。用户需要时从详情页手动进。
                     }
                 }
             }
@@ -6002,11 +6003,7 @@ private fun BrowserScreen(
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
-                    // 与扩展管理页一致：只打开扩展自己的配置页，不回退到作者主页
-                    if (installed != null) {
-                        val landing = installed.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
-                        if (landing != null) viewModel.newTab(initialUrl = landing)
-                    }
+                    // 与扩展管理页一致：装完不自动跳转，避免跳到作者页这类错误目标
                 }
             }
         )
