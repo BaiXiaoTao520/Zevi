@@ -1579,6 +1579,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
                 { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
             ))
+            // 扩展页面里的链接大量使用 target=_blank / window.open（例如篡改猴的「寻找新脚本」）。
+            // 不接 onNewSession 的话点击完全没反应，用户会以为页面卡死。
+            // 这里统一在当前会话里加载，保持单页浏览。
+            session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onNewSession(
+                    session: GeckoSession,
+                    uri: String
+                ): GeckoResult<GeckoSession>? {
+                    // 回调里不能立刻改当前会话的地址，延到下一轮主线程再加载
+                    mainHandler.post { runCatching { session.loadUri(uri) } }
+                    return null
+                }
+            }
             session.open(runtime)
             pendingExtensionPageUrl = url
             _extensionPageSession.value = session

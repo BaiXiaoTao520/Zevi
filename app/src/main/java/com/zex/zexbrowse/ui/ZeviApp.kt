@@ -3310,6 +3310,15 @@ private fun ExtensionsScreen(
                     }
                 )
             }
+            item {
+                // 页面版底部入口：更多扩展去 AMO 自己找
+                TextButton(
+                    onClick = { openInBrowser(context, "https://addons.mozilla.org/") },
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp)
+                ) {
+                    Text(stringResource(R.string.extensions_store_hint))
+                }
+            }
         }
     }
 

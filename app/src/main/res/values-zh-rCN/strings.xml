@@ -115,11 +115,12 @@
     <string name="extensions_add_custom_desc">从本地选择一个 .xpi 扩展包安装</string>
     <string name="extensions_pick_failed">读取所选文件失败</string>
     <string name="extensions_fetching">正在获取扩展…</string>
+    <string name="extensions_store_hint">在寻找更多扩展？前往插件商店</string>
     <string name="extensions_page_reload">刷新</string>
     <string name="extensions_page_force_exit">强制退出</string>
     <string name="extensions_open_options">打开扩展设置页</string>
     <string name="extensions_compat_note">网页内容显示异常，可先检查该扩展是否兼容</string>
-    <string name="extensions_disclaimer">这里的扩展由第三方作者开发，通过 addons.mozilla.org 分发。Zevi 只负责安装与运行，不对扩展本身的功能、稳定性或安全性负责；因安装或使用扩展导致的隐私泄露、账号异常、数据丢失等问题，需要你自行承担并联系扩展作者处理。</string>
+    <string name="extensions_disclaimer">这里的扩展由第三方作者开发，通过 addons.mozilla.org 分发。Zevi 只负责安装与运行，不对扩展本身的功能、稳定性或安全性负责，也不保证所有扩展都能稳定运行；因安装或使用扩展导致的隐私泄露、账号异常、数据丢失等问题，需要你自行承担并联系扩展作者处理。</string>
     <string name="extensions_installed">已安装</string>
     <string name="extensions_recommended">热门推荐</string>
     <string name="extensions_loading">正在加载…</string>
