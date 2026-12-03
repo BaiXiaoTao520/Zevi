@@ -1440,7 +1440,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         "zex-compliance@zexbrowse"
     )
 
-    /** 列出用户安装的扩展（不含内置扩展） */
+    private var extensionUpdateCompletion: GeckoResult<Unit>? = null
+
     /**
      * 检查并应用扩展更新。
      *
@@ -1470,11 +1471,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             onDone(0)
             return
         }
+        val completion = GeckoResult<Unit>()
+        extensionUpdateCompletion = completion
         val remaining = java.util.concurrent.atomic.AtomicInteger(extensions.size)
         val updated = java.util.concurrent.atomic.AtomicInteger(0)
         fun finish() {
             if (remaining.decrementAndGet() == 0) {
                 if (controller.promptDelegate === delegate) controller.setPromptDelegate(null)
+                extensionUpdateCompletion = null
+                completion.complete(Unit)
                 onDone(updated.get())
             }
         }
@@ -1489,6 +1494,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** 列出用户安装的扩展（不含内置扩展） */
     fun loadInstalledExtensions(onResult: (Result<List<WebExtension>>) -> Unit) {
         fun listFailure(cause: Throwable?) =
             Result.failure<List<WebExtension>>(cause ?: IllegalStateException("GeckoView extension list failed"))
@@ -1936,6 +1942,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         allowPrivate: Boolean,
         onResult: (WebExtension?) -> Unit
     ) {
+        // Keep ownership of the confirmed package until the update releases the delegate.
+        extensionUpdateCompletion?.let { completion ->
+            completion.accept({ installExtensionPackage(file, expectedId, allowPrivate, onResult) }, null)
+            return
+        }
+
         val controller = runtime.webExtensionController
         if (controller.promptDelegate != null) {
             file.delete()

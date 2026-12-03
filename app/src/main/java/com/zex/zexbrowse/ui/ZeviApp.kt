@@ -3353,7 +3353,10 @@ private fun ExtensionsScreen(
     if (showUpdateSheet) {
         ModalBottomSheet(
             onDismissRequest = { if (!updating) showUpdateSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = true,
+                confirmValueChange = remember { { target -> target != SheetValue.Hidden || !updating } }
+            )
         ) {
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
