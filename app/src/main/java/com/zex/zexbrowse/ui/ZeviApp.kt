@@ -1154,6 +1154,16 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
             navStack = withoutTabs + Page.BROWSER
         }
     }
+    LaunchedEffect(browserViewModel) {
+        browserViewModel.extensionNavigation.collect { event ->
+            when {
+                event == BrowserViewModel.ExtensionNavigation.FOREGROUND_TAB &&
+                    navStack.last() == Page.EXTENSION_PAGE -> openBrowser()
+                event == BrowserViewModel.ExtensionNavigation.OPTIONS_PAGE &&
+                    navStack.last() != Page.EXTENSION_PAGE -> navigate(Page.EXTENSION_PAGE)
+            }
+        }
+    }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
     // 只退一层会停在已失效的高级页，看起来像没退干净。
     val exitDebugMode: () -> Unit = {

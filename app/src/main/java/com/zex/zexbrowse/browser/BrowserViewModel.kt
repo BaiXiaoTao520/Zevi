@@ -30,9 +30,11 @@ import com.zex.zexbrowse.data.SettingsStore
 import com.zex.zexbrowse.data.resolveCustomSearchTemplate
 import com.zex.zexbrowse.media.MediaPlaybackController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1658,6 +1660,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
     val extensionPopup = _extensionPopup.asStateFlow()
     private var popupExtensionId: String? = null
+    internal enum class ExtensionNavigation { FOREGROUND_TAB, OPTIONS_PAGE }
+    private val extensionNavigationEvents = Channel<ExtensionNavigation>(Channel.BUFFERED)
+    internal val extensionNavigation = extensionNavigationEvents.receiveAsFlow()
 
     private fun attachActionDelegates(extensions: List<WebExtension>) {
         if (!viewModelScope.isActive) return
@@ -1684,19 +1689,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     source: WebExtension,
                     createDetails: WebExtension.CreateTabDetails
                 ): GeckoResult<GeckoSession>? {
-                    val url = createDetails.url?.takeIf { it.isNotBlank() } ?: return null
+                    if (createDetails.url.isNullOrBlank()) return null
                     val incognito = selected?.incognito == true
                     val (session, id) = createSession(incognito)
-                    runCatching { session.open(runtime) }
+                    // GeckoView opens the returned session and loads the requested URL.
                     _tabs.value = _tabs.value + BrowserTab(id, session, incognito)
-                    _selectedId.value = id
-                    mainHandler.post { runCatching { session.loadUri(url) } }
+                    if (createDetails.active != false) {
+                        _selectedId.value = id
+                        extensionNavigationEvents.trySend(ExtensionNavigation.FOREGROUND_TAB)
+                    }
                     return GeckoResult.fromValue(session)
                 }
 
                 override fun onOpenOptionsPage(source: WebExtension) {
                     val url = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
                     openExtensionPage(url)
+                    if (_extensionPageSession.value != null) {
+                        dismissExtensionPopup()
+                        extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
+                    }
                 }
             })
         }
