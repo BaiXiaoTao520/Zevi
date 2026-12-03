@@ -1040,10 +1040,7 @@ private fun openDefaultAppSettings(context: Context) {
 fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUrlHandled: () -> Unit = {}) {
     val context = LocalContext.current
     val settingsStore = remember { SettingsStore(context) }
-    // 上次运行如果是崩溃退出，启动时把保存的崩溃日志弹出来，方便用户复制反馈
-    var previousCrashLog by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
-        previousCrashLog = CrashReporter.readLast(context)
         // 首帧组合成功：清除「启动进行中」标记，表示本次启动已完成（未崩溃）
         CrashReporter.markStarted(context)
     }
@@ -1652,33 +1649,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                 }
                 // 管理标签页的状态栏不额外铺色：只让状态栏图标跟随主题，
                 // 避免出现「深紫状态栏 + 浅色页面」的撞色（截图 2）
-            }
-            // 上次崩溃日志展示：启动可读，支持一键复制 / 清除
-            previousCrashLog?.let { log ->
-                AppDialog(
-                    onDismissRequest = { CrashReporter.clear(context); previousCrashLog = null },
-                    icon = Icons.Rounded.BugReport,
-                    title = { Text(stringResource(R.string.crash_dialog_title)) },
-                    text = {
-                        Column(Modifier.fillMaxWidth()) {
-                            Text(stringResource(R.string.crash_dialog_hint), style = MaterialTheme.typography.bodySmall)
-                            Spacer(Modifier.height(8.dp))
-                            Text(log, style = MaterialTheme.typography.bodySmall)
-                        }
-                    },
-                    confirmButton = {
-                        TextButton(onClick = {
-                            runCatching {
-                                val cm = context.getSystemService(android.content.ClipboardManager::class.java)
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("crash", log))
-                            }
-                            Toast.makeText(context, context.getString(R.string.crash_log_copied), Toast.LENGTH_SHORT).show()
-                        }) { Text(stringResource(R.string.s252)) }
-                    },
-                    dismissButton = { dismiss ->
-                        TextButton(onClick = dismiss) { Text(stringResource(R.string.crash_dialog_dismiss)) }
-                    }
-                )
             }
             startupUpdate?.let { release ->
                 UpdateDialog(
@@ -2974,8 +2944,7 @@ private fun ExtensionDetailScreen(
                         onClick = {
                             if (!optionsUrl.isNullOrBlank()) {
                                 // 走专属浏览页：不混进普通标签，卡住时能强制退出
-                                viewModel.openExtensionPage(optionsUrl)
-                                onOpenExtensionPage()
+                                if (viewModel.openExtensionPage(optionsUrl)) onOpenExtensionPage()
                             } else {
                                 Toast.makeText(context, context.getString(R.string.extensions_no_options), Toast.LENGTH_SHORT).show()
                             }

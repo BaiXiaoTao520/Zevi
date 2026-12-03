@@ -724,6 +724,13 @@
     <string name="crash_report_device">设备：</string>
     <string name="crash_report_os">系统：Android </string>
     <string name="crash_report_abi">ABI：</string>
+    <string name="crash_screen_copy">复制日志</string>
+    <string name="crash_screen_title">应用已停止运行</string>
+    <string name="crash_screen_hint">很抱歉，Zevi 遇到了一个错误。下方是崩溃信息，可以复制后反馈给开发者。</string>
+    <string name="crash_screen_copied">已复制崩溃日志</string>
+    <string name="crash_screen_issues">前往 GitHub Issues</string>
+    <string name="crash_screen_exit">退出</string>
+    <string name="crash_report_native_hint">（Java 层未捕获到异常，可能是原生崩溃，例如 Gecko 内容进程异常退出）</string>
     <string name="crash_report_stack">----- 异常栈 -----</string>
     <string name="crash_report_unknown">未知</string>
     <string name="unsupported_title">抱歉</string>

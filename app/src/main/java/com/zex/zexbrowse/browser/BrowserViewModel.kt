@@ -993,6 +993,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 保证即使 ViewModel 被销毁也能记下异常。
      */
     private fun purgeIncognitoContext() {
+        if (_extensionPageSession.value?.settings?.usePrivateMode == true) closeExtensionPage()
+        backgroundExtensionPages.filter { it.settings.usePrivateMode }.forEach(::closeDedicatedExtensionSession)
         val contextId = incognitoContextId ?: return
         incognitoContextId = null
         applicationScope.launch {
@@ -1576,60 +1578,83 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     var extensionPageFilePickerHandler: ((Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit)? = null
     var extensionPageChoicePromptHandler: ((ChoicePromptData, (Set<Int>?) -> Unit) -> Unit)? = null
     private var pendingExtensionPageUrl: String? = null
+    private val backgroundExtensionPages = mutableSetOf<GeckoSession>()
 
-    fun openExtensionPage(url: String) {
+    private fun createExtensionPageSession(): GeckoSession {
+        val incognito = selected?.incognito == true
+        val settings = GeckoSessionSettings.Builder().usePrivateMode(incognito)
+        if (incognito) settings.contextId(incognitoContextId)
+        val session = GeckoSession(settings.build())
+        session.setPromptDelegate(documentPromptDelegate(
+            { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
+            { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
+        ))
+        // 扩展页面里的链接大量使用 target=_blank / window.open（例如篡改猴的「寻找新脚本」）。
+        // 不接 onNewSession 的话点击完全没反应，用户会以为页面卡死。
+        // 这里统一在当前会话里加载，保持单页浏览。
+        // 扩展调 window.close() 时收起这一页，而不是留一个关不掉的空页面
+        session.contentDelegate = object : GeckoSession.ContentDelegate {
+            override fun onCloseRequest(session: GeckoSession) {
+                closeDedicatedExtensionSession(session)
+            }
+        }
+        session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                // 回调里不能立刻改当前会话的地址，延到下一轮主线程再加载
+                mainHandler.post {
+                    if (_extensionPageSession.value !== session) return@post
+                    val host = MainlandSearchEngines.match(uri)
+                    if (host != null && MainlandSearchEngines.engineKey(uri) !in confirmedExtensionPageEngines) {
+                        _extensionPageRestriction.value = ExtensionPageRestriction(uri, host)
+                    } else {
+                        _extensionPageRestriction.value = null
+                        runCatching { session.loadUri(uri) }
+                    }
+                }
+                return null
+            }
+
+            override fun onLoadRequest(
+                session: GeckoSession,
+                request: GeckoSession.NavigationDelegate.LoadRequest
+            ): GeckoResult<AllowOrDeny>? {
+                // mailto: / tel: / intent: 这类地址浏览器打不开，
+                // 不转交系统应用的话点下去同样毫无反应
+                val uri = request.uri
+                if (uri.isExternalAppUri()) {
+                    if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
+                    return GeckoResult.fromValue(AllowOrDeny.DENY)
+                }
+                return null
+            }
+        }
+        return session
+    }
+
+    fun openExtensionPage(url: String): Boolean {
+        val session = runCatching { createExtensionPageSession() }.getOrNull() ?: return false
+        if (runCatching { session.open(runtime) }.isFailure) {
+            runCatching { session.close() }
+            return false
+        }
+        showExtensionPage(session, url)
+        return true
+    }
+
+    private fun showExtensionPage(session: GeckoSession, urlToLoad: String? = null) {
         closeExtensionPage()
-        runCatching {
-            val session = GeckoSession(GeckoSessionSettings.Builder().build())
-            session.setPromptDelegate(documentPromptDelegate(
-                { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
-                { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
-            ))
-            // 扩展页面里的链接大量使用 target=_blank / window.open（例如篡改猴的「寻找新脚本」）。
-            // 不接 onNewSession 的话点击完全没反应，用户会以为页面卡死。
-            // 这里统一在当前会话里加载，保持单页浏览。
-            // 扩展调 window.close() 时收起这一页，而不是留一个关不掉的空页面
-            session.contentDelegate = object : GeckoSession.ContentDelegate {
-                override fun onCloseRequest(session: GeckoSession) {
-                    if (_extensionPageSession.value === session) closeExtensionPage()
-                }
-            }
-            session.navigationDelegate = object : GeckoSession.NavigationDelegate {
-                override fun onNewSession(
-                    session: GeckoSession,
-                    uri: String
-                ): GeckoResult<GeckoSession>? {
-                    // 回调里不能立刻改当前会话的地址，延到下一轮主线程再加载
-                    mainHandler.post {
-                        if (_extensionPageSession.value !== session) return@post
-                        val host = MainlandSearchEngines.match(uri)
-                        if (host != null && MainlandSearchEngines.engineKey(uri) !in confirmedExtensionPageEngines) {
-                            _extensionPageRestriction.value = ExtensionPageRestriction(uri, host)
-                        } else {
-                            _extensionPageRestriction.value = null
-                            runCatching { session.loadUri(uri) }
-                        }
-                    }
-                    return null
-                }
+        pendingExtensionPageUrl = urlToLoad
+        _extensionPageSession.value = session
+    }
 
-                override fun onLoadRequest(
-                    session: GeckoSession,
-                    request: GeckoSession.NavigationDelegate.LoadRequest
-                ): GeckoResult<AllowOrDeny>? {
-                    // mailto: / tel: / intent: 这类地址浏览器打不开，
-                    // 不转交系统应用的话点下去同样毫无反应
-                    val uri = request.uri
-                    if (uri.isExternalAppUri()) {
-                        if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
-                        return GeckoResult.fromValue(AllowOrDeny.DENY)
-                    }
-                    return null
-                }
-            }
-            session.open(runtime)
-            pendingExtensionPageUrl = url
-            _extensionPageSession.value = session
+    private fun closeDedicatedExtensionSession(session: GeckoSession) {
+        if (_extensionPageSession.value === session) {
+            closeExtensionPage()
+        } else if (backgroundExtensionPages.remove(session)) {
+            runCatching { session.close() }
         }
     }
 
@@ -1689,7 +1714,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     source: WebExtension,
                     createDetails: WebExtension.CreateTabDetails
                 ): GeckoResult<GeckoSession>? {
-                    if (createDetails.url?.isBlank() == true) return null
+                    val url = createDetails.url
+                    if (url?.isBlank() == true) return null
+                    // 扩展自己的页面（moz-extension://）走专属扩展页：
+                    // 放进普通标签会混进标签管理，也没有返回/刷新/强制退出这套控件
+                    if (url?.startsWith("moz-extension://", ignoreCase = true) == true) {
+                        val session = runCatching { createExtensionPageSession() }.getOrNull() ?: return null
+                        // GeckoView opens this session and loads the requested URL.
+                        if (createDetails.active != false) {
+                            showExtensionPage(session)
+                            dismissExtensionPopup()
+                            extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
+                        } else {
+                            backgroundExtensionPages.add(session)
+                        }
+                        return GeckoResult.fromValue(session)
+                    }
                     val incognito = selected?.incognito == true
                     val (session, id) = createSession(incognito)
                     // GeckoView opens the returned session and loads the URL, defaulting to about:blank.
@@ -1703,8 +1743,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
                 override fun onOpenOptionsPage(source: WebExtension) {
                     val url = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
-                    openExtensionPage(url)
-                    if (_extensionPageSession.value != null) {
+                    if (openExtensionPage(url)) {
                         dismissExtensionPopup()
                         extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
                     }
@@ -2072,6 +2111,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         closeExtensionPage()
+        backgroundExtensionPages.toList().forEach(::closeDedicatedExtensionSession)
         dismissExtensionPopup()
         actionExtensions.keys.toList().forEach(::removeExtensionActions)
         // 释放媒体资源（前台服务 / 音频焦点），避免应用退出后残留常驻通知或占着焦点

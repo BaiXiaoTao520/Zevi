@@ -724,6 +724,13 @@
     <string name="crash_report_device">裝置：</string>
     <string name="crash_report_os">系統：Android </string>
     <string name="crash_report_abi">ABI：</string>
+    <string name="crash_screen_copy">複製記錄</string>
+    <string name="crash_screen_title">應用程式已停止運作</string>
+    <string name="crash_screen_hint">很抱歉，Zevi 遇到了錯誤。下方是崩潰資訊，可以複製後回報給開發者。</string>
+    <string name="crash_screen_copied">已複製崩潰記錄</string>
+    <string name="crash_screen_issues">前往 GitHub Issues</string>
+    <string name="crash_screen_exit">退出</string>
+    <string name="crash_report_native_hint">（Java 層未捕捉到例外，可能是原生崩潰，例如 Gecko 內容行程異常結束）</string>
     <string name="crash_report_stack">----- 異常堆疊 -----</string>
     <string name="crash_report_unknown">未知</string>
     <string name="unsupported_title">抱歉</string>

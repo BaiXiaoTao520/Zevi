@@ -724,6 +724,13 @@
     <string name="crash_report_device">Device: </string>
     <string name="crash_report_os">System: Android </string>
     <string name="crash_report_abi">ABI: </string>
+    <string name="crash_screen_copy">Copy log</string>
+    <string name="crash_screen_title">Zevi has stopped</string>
+    <string name="crash_screen_hint">Sorry, Zevi ran into an error. The details below can be copied and sent to the developer.</string>
+    <string name="crash_screen_copied">Crash log copied</string>
+    <string name="crash_screen_issues">Open GitHub Issues</string>
+    <string name="crash_screen_exit">Exit</string>
+    <string name="crash_report_native_hint">(No Java exception was caught. This is likely a native crash, e.g. the Gecko content process exited abnormally.)</string>
     <string name="crash_report_stack">----- Stack trace -----</string>
     <string name="crash_report_unknown">Unknown</string>
     <string name="unsupported_title">Sorry</string>

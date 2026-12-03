@@ -24,6 +24,7 @@ object ExternalLinkDiagnostics {
 }
 
 class MainActivity : ComponentActivity() {
+
     // 外部应用跳转过来的链接。用带自增序号的 StateFlow 传递：
     // 即使两次收到完全相同的链接、或在极短时序内连续到达，也能被可靠消费，不会丢失。
     private val incomingUrl = MutableStateFlow<UriRequest?>(null)
@@ -64,6 +65,7 @@ class MainActivity : ComponentActivity() {
         // 上次启动如果在「启动阶段」就崩了（标记没有被成功启动清除），
         // 这次不再盲目再次启动（否则就是无限闪退），而是直接把上次的崩溃日志展示出来。
         if (CrashReporter.didCrashLastBoot(this)) {
+            CrashReporter.recordAbnormalExit(this)
             CrashReporter.markStarted(this) // 清除标记，下次重试正常启动
             showBootCrashScreen()
             return
