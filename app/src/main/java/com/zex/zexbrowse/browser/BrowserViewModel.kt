@@ -1724,6 +1724,18 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (_extensionPopup.value === session) dismissExtensionPopup()
             }
         }
+        // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
+        // 不接 onNewSession 时 Gecko 会直接丢弃这次导航，表现就是点了完全没反应。
+        popup.navigationDelegate = object : GeckoSession.NavigationDelegate {
+            override fun onNewSession(
+                session: GeckoSession,
+                uri: String
+            ): GeckoResult<GeckoSession>? {
+                // 延后一轮主线程再改地址，避免和 Gecko 自身的导航流程打架
+                mainHandler.post { runCatching { session.loadUri(uri) } }
+                return null
+            }
+        }
         popup.open(runtime)
         popupExtensionId = extension.id
         _extensionPopup.value = popup

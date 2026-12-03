@@ -3374,10 +3374,9 @@ private fun ExtensionsScreen(
                         }
                         refresh()
                         // GeckoView 不支持 tabs.create，扩展没法自己开欢迎页。
-                        // 这里由应用代劳：优先打开它的设置页，其次主页，
-                        // 效果与首次安装后的引导页接近。
+                        // 这里由应用代劳：只打开扩展自己的配置页。
+                        // 不回退到作者主页——那是开发者网站，不是配置向导。
                         val landing = extension.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
-                            ?: extension.metaData.homepageUrl?.takeIf { it.isNotBlank() }
                         if (landing != null) {
                             viewModel.newTab(initialUrl = landing)
                             onOpenBrowser()
@@ -6003,10 +6002,9 @@ private fun BrowserScreen(
                         ),
                         Toast.LENGTH_SHORT
                     ).show()
-                    // 与扩展管理页一致：装完由应用打开扩展自己的页面
+                    // 与扩展管理页一致：只打开扩展自己的配置页，不回退到作者主页
                     if (installed != null) {
                         val landing = installed.metaData.optionsPageUrl?.takeIf { it.isNotBlank() }
-                            ?: installed.metaData.homepageUrl?.takeIf { it.isNotBlank() }
                         if (landing != null) viewModel.newTab(initialUrl = landing)
                     }
                 }
