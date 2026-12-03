@@ -724,6 +724,7 @@
     <string name="crash_report_device">设备：</string>
     <string name="crash_report_os">系统：Android </string>
     <string name="crash_report_abi">ABI：</string>
+    <string name="crash_report_native_hint">（Java 层未捕获到异常，可能是原生崩溃，例如 Gecko 内容进程异常退出）</string>
     <string name="crash_report_stack">----- 异常栈 -----</string>
     <string name="crash_report_unknown">未知</string>
     <string name="unsupported_title">抱歉</string>

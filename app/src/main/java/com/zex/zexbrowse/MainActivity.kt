@@ -81,6 +81,8 @@ class MainActivity : ComponentActivity() {
             consumeViewIntent(intent)
             // 帧率优化：向系统请求设备支持的最高刷新率，让滚动/动画/页面合成以更高帧率运行。
             requestMaxRefreshRate()
+            // 上次若异常终止（含原生崩溃）先补一条记录，再打本次启动标记
+            CrashReporter.recordAbnormalExit(this)
             // 真正进入组合前才打启动标记：未受支持系统提前 return 时不会留下标记
             CrashReporter.markBoot(this)
             // Do not compose the browser or open sessions before filtering is enabled.

@@ -724,6 +724,7 @@
     <string name="crash_report_device">裝置：</string>
     <string name="crash_report_os">系統：Android </string>
     <string name="crash_report_abi">ABI：</string>
+    <string name="crash_report_native_hint">（Java 層未捕捉到例外，可能是原生崩潰，例如 Gecko 內容行程異常結束）</string>
     <string name="crash_report_stack">----- 異常堆疊 -----</string>
     <string name="crash_report_unknown">未知</string>
     <string name="unsupported_title">抱歉</string>

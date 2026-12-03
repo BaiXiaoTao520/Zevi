@@ -120,4 +120,37 @@ object CrashReporter {
 
     /** 上次是否在启动阶段就崩溃（启动标记未被 markStarted 清除） */
     fun didCrashLastBoot(context: Context): Boolean = runCatching { markerFile(context).exists() }.getOrDefault(false)
+
+    /**
+     * 上次进程异常终止时补一条记录。
+     *
+     * Java 的 UncaughtExceptionHandler 接不到原生崩溃（例如 Gecko 内容进程的 SIGSEGV），
+     * 那种情况进程直接没了，日志目录里什么都不会留下。这里靠启动标记兜底：
+     * 标记还在就说明上次没有正常走完，至少留下时间、版本、设备，便于排查。
+     */
+    fun recordAbnormalExit(context: Context) {
+        if (!didCrashLastBoot(context)) return
+        // 已有真实 Java 崩溃记录时不覆盖
+        if (readLast(context) != null) {
+            markStarted(context)
+            return
+        }
+        val text = buildString {
+            append(context.getString(R.string.crash_report_header)).append('\n')
+            append(context.getString(R.string.crash_report_time)).append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())).append('\n')
+            append(context.getString(R.string.crash_report_thread)).append("unknown").append('\n')
+            append(context.getString(R.string.crash_report_version)).append(runCatching {
+                val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                "${info.versionName} (${info.longVersionCode})"
+            }.getOrNull() ?: context.getString(R.string.crash_report_unknown)).append('\n')
+            append(context.getString(R.string.crash_report_device)).append(android.os.Build.MANUFACTURER).append(' ').append(android.os.Build.MODEL).append('\n')
+            append(context.getString(R.string.crash_report_os)).append(android.os.Build.VERSION.RELEASE)
+                .append(" (API ").append(android.os.Build.VERSION.SDK_INT).append(")\n")
+            append(context.getString(R.string.crash_report_abi)).append(runCatching { android.os.Build.SUPPORTED_ABIS.joinToString(",") }.getOrNull() ?: context.getString(R.string.crash_report_unknown)).append('\n')
+            append(context.getString(R.string.crash_report_stack)).append('\n')
+            append(context.getString(R.string.crash_report_native_hint))
+        }
+        runCatching { crashFile(context).writeText(text) }
+        markStarted(context)
+    }
 }
