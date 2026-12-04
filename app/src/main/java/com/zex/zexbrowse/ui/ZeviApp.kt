@@ -211,6 +211,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -272,6 +273,7 @@ import com.zex.zexbrowse.PromotedNotification
 import com.zex.zexbrowse.browser.AlertPromptData
 import com.zex.zexbrowse.browser.BrowserViewModel
 import com.zex.zexbrowse.browser.ChoicePromptData
+import com.zex.zexbrowse.browser.ExtensionUpdateStatus
 import com.zex.zexbrowse.data.BrowserNotice
 import com.zex.zexbrowse.data.BrowserSettings
 import com.zex.zexbrowse.data.CUSTOM_SEARCH_PREFIX
@@ -3064,8 +3066,7 @@ private fun ExtensionsScreen(
     var latestRefresh by remember { mutableStateOf(0L) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
-    // -1 表示未开始；>=0 表示正在更新第几个（按列表顺序串行）
-    var updateIndex by remember { mutableIntStateOf(-1) }
+    val updateStatusById = remember { mutableStateMapOf<String, ExtensionUpdateStatus>() }
     val changedSinceRefresh = remember { mutableSetOf<String>() }
 
     DisposableEffect(Unit) {
@@ -3235,7 +3236,10 @@ private fun ExtensionsScreen(
                     )
                     if (installed.isNotEmpty()) {
                         OutlinedButton(
-                            onClick = { showUpdateSheet = true },
+                            onClick = {
+                                updateStatusById.clear()
+                                showUpdateSheet = true
+                            },
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -3387,13 +3391,7 @@ private fun ExtensionsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
-                installed.forEachIndexed { index, ext ->
-                    val state = when {
-                        updateIndex < 0 -> 0            // 未开始
-                        index < updateIndex -> 1        // 已完成
-                        index == updateIndex -> 2       // 更新中
-                        else -> 0                       // 排队中
-                    }
+                installed.forEach { ext ->
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -3403,16 +3401,21 @@ private fun ExtensionsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
-                        when (state) {
-                            2 -> CircularProgressIndicator(
+                        when (updateStatusById[ext.id]) {
+                            ExtensionUpdateStatus.UPDATING -> CircularProgressIndicator(
                                 modifier = Modifier.size(14.dp),
                                 strokeWidth = 2.dp
                             )
-                            1 -> Icon(
+                            ExtensionUpdateStatus.UPDATED -> Icon(
                                 Icons.Default.Check,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(16.dp)
+                            )
+                            ExtensionUpdateStatus.FAILED -> Text(
+                                stringResource(R.string.extensions_update_failed),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
                             )
                             else -> Text(
                                 ext.metaData.version.orEmpty(),
@@ -3432,14 +3435,15 @@ private fun ExtensionsScreen(
                         onClick = {
                             if (updating) return@Button
                             updating = true
-                            updateIndex = 0
+                            updateStatusById.clear()
                             viewModel.updateExtensions(
                                 installed,
-                                onProgress = { index -> updateIndex = index },
+                                onProgress = { id, status -> updateStatusById[id] = status },
                                 onDone = { count ->
                                     updating = false
-                                    updateIndex = -1
-                                    showUpdateSheet = false
+                                    if (ExtensionUpdateStatus.FAILED !in updateStatusById.values) {
+                                        showUpdateSheet = false
+                                    }
                                     Toast.makeText(
                                         context,
                                         context.getString(R.string.extensions_update_done, count),

@@ -77,6 +77,8 @@ data class ChoicePromptData(
 /** 网页对话框的种类：alert() / confirm() / prompt() */
 enum class AlertPromptKind { ALERT, CONFIRM, TEXT }
 
+internal enum class ExtensionUpdateStatus { UPDATING, UPDATED, UNCHANGED, FAILED }
+
 /** 网页对话框的快照 */
 data class AlertPromptData(
     val message: String,
@@ -1448,9 +1450,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * GeckoView 没有「只检查不更新」的接口，update() 会直接下载并安装新版本，
      * 所以界面上先让用户确认，再调用这里。
      */
-    fun updateExtensions(
+    internal fun updateExtensions(
         extensions: List<WebExtension>,
-        onProgress: (Int) -> Unit = {},
+        onProgress: (String, ExtensionUpdateStatus) -> Unit,
         onDone: (Int) -> Unit
     ) {
         if (extensions.isEmpty()) {
@@ -1488,16 +1490,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 onDone(updated)
                 return
             }
-            onProgress(index)
             val extension = extensions[index]
+            onProgress(extension.id, ExtensionUpdateStatus.UPDATING)
             val before = extension.metaData.version
-            fun next() = step(index + 1)
+            fun finish(status: ExtensionUpdateStatus) {
+                if (status == ExtensionUpdateStatus.UPDATED) updated++
+                onProgress(extension.id, status)
+                step(index + 1)
+            }
             runCatching {
                 controller.update(extension).accept({ result ->
-                    if (result != null && result.metaData.version != before) updated++
-                    next()
-                }, { next() })
-            }.onFailure { next() }
+                    finish(
+                        if (result != null && result.metaData.version != before) {
+                            ExtensionUpdateStatus.UPDATED
+                        } else {
+                            ExtensionUpdateStatus.UNCHANGED
+                        }
+                    )
+                }, { finish(ExtensionUpdateStatus.FAILED) })
+            }.onFailure { finish(ExtensionUpdateStatus.FAILED) }
         }
         step(0)
     }

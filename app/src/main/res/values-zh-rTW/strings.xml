@@ -125,6 +125,7 @@
     <string name="extensions_update_sheet_hint">將從擴充套件官方管道取得新版本，更新期間擴充套件會短暫重新載入。</string>
     <string name="extensions_update_cancel">取消</string>
     <string name="extensions_update_confirm">更新</string>
+    <string name="extensions_update_failed">更新失敗</string>
     <string name="extensions_update_done">已更新 %1$d 個擴充套件</string>
     <string name="extensions_installed">已安裝</string>
     <string name="extensions_recommended">熱門推薦</string>
