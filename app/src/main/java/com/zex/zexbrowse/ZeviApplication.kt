@@ -81,15 +81,17 @@ class ZeviApplication : Application() {
      * 启用/停用内置暗色扩展。停用后网页完全按自身与系统偏好渲染；
      * 强制暗化仅影响网页内容，不改变应用自身的深浅色主题。
      */
-    fun setForceDarkExtensionEnabled(enabled: Boolean) {
+    fun setForceDarkExtensionEnabled(enabled: Boolean, onApplied: () -> Unit = {}) {
         darkExtensionRequested = enabled
         val extension = darkExtension ?: return
         runCatching {
             val controller = runtime.webExtensionController
             if (enabled) {
-                controller.enable(extension, WebExtensionController.EnableSource.APP).accept({ _: WebExtension? -> }, { _: Throwable? -> })
+                controller.enable(extension, WebExtensionController.EnableSource.APP)
+                    .accept({ _: WebExtension? -> onApplied() }, { _: Throwable? -> })
             } else {
-                controller.disable(extension, WebExtensionController.EnableSource.APP).accept({ _: WebExtension? -> }, { _: Throwable? -> })
+                controller.disable(extension, WebExtensionController.EnableSource.APP)
+                    .accept({ _: WebExtension? -> onApplied() }, { _: Throwable? -> })
             }
         }
     }

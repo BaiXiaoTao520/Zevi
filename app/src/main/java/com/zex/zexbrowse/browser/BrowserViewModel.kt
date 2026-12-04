@@ -1133,12 +1133,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val schemeChanged = lastColorScheme != scheme
             val forceDarkChanged = lastForceDark != forceDarkEnabled
             runtime.settings.setPreferredColorScheme(scheme)
-            forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled)
             if (schemeChanged || forceDarkChanged) {
                 lastColorScheme = scheme
                 lastForceDark = forceDarkEnabled
-                // 扩展的启用/停用需重新加载页面才能生效
-                _tabs.value.forEach { tab -> runCatching { tab.session.reload() } }
+                // 扩展启用是异步的：必须等 enable/disable 真正完成再刷新，
+                // 否则刷新发生在启用之前，页面仍是浅色，只能手动再刷一次
+                forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled) {
+                    _tabs.value.forEach { tab -> runCatching { tab.session.reload() } }
+                }
+            } else {
+                forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled)
             }
         }
     }
