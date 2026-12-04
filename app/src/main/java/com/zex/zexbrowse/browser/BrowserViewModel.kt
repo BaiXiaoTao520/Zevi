@@ -796,6 +796,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return result
             }
+
+            /** 关闭页面前的「确定离开吗」：直接确认，避免用户被卡在页面上 */
+            override fun onBeforeUnloadPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+                GeckoResult.fromValue(prompt.confirm())
+
+            /** HTTP Basic 认证：没有账号输入界面，直接关闭 */
+            override fun onAuthPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AuthPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+                GeckoResult.fromValue(prompt.dismiss())
         })
         session.setSelectionActionDelegate(object : GeckoSession.SelectionActionDelegate {
             // 网站请求读取剪贴板：交由界面层弹出询问框（按站点永久记住允许/拒绝），再回传结果。
