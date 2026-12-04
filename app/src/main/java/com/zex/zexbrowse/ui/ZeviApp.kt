@@ -3064,6 +3064,8 @@ private fun ExtensionsScreen(
     var latestRefresh by remember { mutableStateOf(0L) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
+    // -1 表示未开始；>=0 表示正在更新第几个（按列表顺序串行）
+    var updateIndex by remember { mutableIntStateOf(-1) }
     val changedSinceRefresh = remember { mutableSetOf<String>() }
 
     DisposableEffect(Unit) {
@@ -3221,14 +3223,26 @@ private fun ExtensionsScreen(
                     }
                 }
             }
-            item { SectionHeader(stringResource(R.string.extensions_installed)) }
-            if (installed.isNotEmpty()) {
-                item {
-                    TextButton(
-                        onClick = { showUpdateSheet = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.extensions_check_updates))
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.extensions_installed),
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (installed.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { showUpdateSheet = true },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.extensions_check_updates),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                 }
             }
@@ -3373,7 +3387,13 @@ private fun ExtensionsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(12.dp))
-                installed.forEach { ext ->
+                installed.forEachIndexed { index, ext ->
+                    val state = when {
+                        updateIndex < 0 -> 0            // 未开始
+                        index < updateIndex -> 1        // 已完成
+                        index == updateIndex -> 2       // 更新中
+                        else -> 0                       // 排队中
+                    }
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -3383,11 +3403,23 @@ private fun ExtensionsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            ext.metaData.version.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        when (state) {
+                            2 -> CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp
+                            )
+                            1 -> Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            else -> Text(
+                                ext.metaData.version.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -3400,20 +3432,34 @@ private fun ExtensionsScreen(
                         onClick = {
                             if (updating) return@Button
                             updating = true
-                            viewModel.updateExtensions(installed) { count ->
-                                updating = false
-                                showUpdateSheet = false
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.extensions_update_done, count),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                refresh()
-                            }
+                            updateIndex = 0
+                            viewModel.updateExtensions(
+                                installed,
+                                onProgress = { index -> updateIndex = index },
+                                onDone = { count ->
+                                    updating = false
+                                    updateIndex = -1
+                                    showUpdateSheet = false
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.extensions_update_done, count),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    refresh()
+                                }
+                            )
                         },
                         enabled = !updating
                     ) {
-                        Text(stringResource(R.string.extensions_update_confirm))
+                        if (updating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Text(stringResource(R.string.extensions_update_confirm))
+                        }
                     }
                 }
             }
