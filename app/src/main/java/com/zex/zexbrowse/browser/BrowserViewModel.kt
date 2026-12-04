@@ -746,6 +746,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 prompt: GeckoSession.PromptDelegate.ChoicePrompt
             ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
                 documentPrompts.onChoicePrompt(session, prompt)
+                    ?: GeckoResult.fromValue(prompt.dismiss())
 
             /** alert()：纯提示，只能确认或关闭 */
             override fun onAlertPrompt(
@@ -810,7 +811,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 session: GeckoSession,
                 prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt
             ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
-                GeckoResult.fromValue(prompt.confirm())
+                GeckoResult.fromValue(prompt.confirm(AllowOrDeny.ALLOW))
 
             /** HTTP Basic 认证：没有账号输入界面，直接关闭 */
             override fun onAuthPrompt(
