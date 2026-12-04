@@ -330,7 +330,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, EXTENSIONS, EXTENSION_DETAIL, EXTENSION_PAGE, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
+enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
 
 data class QuickSite(val title: String, val url: String, val icon: String)
 
@@ -1094,9 +1094,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     var navForward by remember { mutableStateOf(true) }
     val pageEntry = navStack
     val page = pageEntry.last()
-    // AnimatedContent keeps outgoing screens alive after the navigation stack changes.
-    fun ownsExtensionPage(entry: List<Page> = navStack): Boolean =
-        entry.last() == Page.EXTENSION_PAGE && navStack === entry
     val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
     val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
     // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
@@ -1124,7 +1121,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         }
     }
     // 扩展详情页当前查看的扩展 id：只存 id，Gecko 对象不进界面状态
-    var extensionDetailId by remember { mutableStateOf<String?>(null) }
     var tabsIncognito by remember { mutableStateOf(false) }
     // 进入标签管理时的浏览上下文（是否来自无痕标签）。
     // tabsIncognito 只是面板里的筛选状态，用户点一下「无痕」筛选就会变，
@@ -1477,9 +1473,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         if (canPreviewTarget) {
                             PageContent(
                                 destination = backTarget,
-                                ownsExtensionPage = { false },
-                                extensionDetailId = extensionDetailId,
-                                onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
@@ -1566,9 +1559,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         ) { destination ->
                             PageContent(
                                 destination = destination,
-                                ownsExtensionPage = { ownsExtensionPage(pageEntry) },
-                                extensionDetailId = extensionDetailId,
-                                onExtensionDetailIdChange = { extensionDetailId = it },
                                 settings = settings,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
@@ -1698,9 +1688,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 @Composable
 private fun PageContent(
     destination: Page,
-    ownsExtensionPage: () -> Boolean,
-    extensionDetailId: String?,
-    onExtensionDetailIdChange: (String) -> Unit,
     settings: BrowserSettings,
     searchHistory: List<String>,
     settingsStore: SettingsStore,
@@ -1736,7 +1723,6 @@ private fun PageContent(
             },
             onHistory = { navigate(Page.HISTORY) },
             onSettings = { navigate(Page.SETTINGS) },
-            onExtensions = { navigate(Page.EXTENSIONS) },
             onAppRecommendations = { navigate(Page.APP_RECOMMENDATIONS) },
             // 首页头部标签按钮：显示当前普通标签数量，点击进入标签管理
             tabCount = browserViewModel.tabs.collectAsState().value.count { !it.incognito },
@@ -1770,11 +1756,6 @@ private fun PageContent(
             onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
-            onExtensions = { navigate(Page.EXTENSIONS) },
-            onExtensionDetail = { id ->
-                onExtensionDetailIdChange(id)
-                navigate(Page.EXTENSION_DETAIL)
-            },
             onSettings = { navigate(Page.SETTINGS) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
@@ -1798,7 +1779,6 @@ private fun PageContent(
                 if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
         )
-        Page.EXTENSIONS, Page.EXTENSION_DETAIL, Page.EXTENSION_PAGE -> { /* 扩展功能已下架 */ }
         Page.SETTINGS -> SettingsScreen(
             settings = settings,
             isDefaultBrowser = isDefaultBrowser,
@@ -1818,7 +1798,6 @@ private fun PageContent(
             onSecurity = { navigate(Page.SECURITY) },
             onAdBlock = { navigate(Page.ADBLOCK) },
             onNotification = { navigate(Page.NOTIFICATION) },
-            onExtensions = { navigate(Page.EXTENSIONS) },
             onAdvancedSettings = { navigate(Page.ADVANCED_SETTINGS) },
             onNetworkDiagnostics = { navigate(Page.NETWORK_DIAGNOSTICS) },
             onAbout = { navigate(Page.ABOUT) },
