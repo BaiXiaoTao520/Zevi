@@ -1427,12 +1427,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 安装源是 addons.mozilla.org 的 latest.xpi，Gecko 自己校验签名。
     // 内置扩展（强制暗色、广告隐藏、假冒站点拦截）不在这里展示，避免被误删。
     // ────────────────────────────────────────────────────────────────
-    private val builtInExtensionIds = setOf(
-        "zex-dark@zexbrowse",
-        "zex-adblock@zexbrowse",
-        "zex-compliance@zexbrowse"
-    )
-
     private var extensionUpdateCompletion: GeckoResult<Unit>? = null
 
     /**
@@ -1661,7 +1655,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     override fun onCleared() {
-        closeExtensionPage()
         // 释放媒体资源（前台服务 / 音频焦点），避免应用退出后残留常驻通知或占着焦点
         mediaPlayback.release()
         // 先解开内存压力回调：它在 Application 上持有引用，
