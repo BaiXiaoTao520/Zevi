@@ -739,6 +739,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         })
         val documentPrompts = documentPromptDelegate({ filePickerHandler }, { choicePromptHandler })
         session.setPromptDelegate(object : GeckoSession.PromptDelegate by documentPrompts {
+            // 明确在当前委托对象上处理选择框：<select> 下拉、单选、复选框组。
+            // 不实现时 Gecko 会把请求静默丢弃，表现就是「点下拉框没反应」。
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+                documentPrompts.onChoicePrompt(session, prompt)
+
             /** alert()：纯提示，只能确认或关闭 */
             override fun onAlertPrompt(
                 session: GeckoSession,
@@ -796,6 +804,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 }
                 return result
             }
+
+            /** 关闭页面前的「确定离开吗」：直接确认，避免用户被卡在页面上 */
+            override fun onBeforeUnloadPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.BeforeUnloadPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+                GeckoResult.fromValue(prompt.confirm())
+
+            /** HTTP Basic 认证：没有账号输入界面，直接关闭 */
+            override fun onAuthPrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.AuthPrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+                GeckoResult.fromValue(prompt.dismiss())
         })
         session.setSelectionActionDelegate(object : GeckoSession.SelectionActionDelegate {
             // 网站请求读取剪贴板：交由界面层弹出询问框（按站点永久记住允许/拒绝），再回传结果。
@@ -1111,12 +1133,16 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val schemeChanged = lastColorScheme != scheme
             val forceDarkChanged = lastForceDark != forceDarkEnabled
             runtime.settings.setPreferredColorScheme(scheme)
-            forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled)
             if (schemeChanged || forceDarkChanged) {
                 lastColorScheme = scheme
                 lastForceDark = forceDarkEnabled
-                // 扩展的启用/停用需重新加载页面才能生效
-                _tabs.value.forEach { tab -> runCatching { tab.session.reload() } }
+                // 扩展启用是异步的：必须等 enable/disable 真正完成再刷新，
+                // 否则刷新发生在启用之前，页面仍是浅色，只能手动再刷一次
+                forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled) {
+                    _tabs.value.forEach { tab -> runCatching { tab.session.reload() } }
+                }
+            } else {
+                forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled)
             }
         }
     }
