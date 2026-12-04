@@ -1513,27 +1513,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     }
 
     /** 列出用户安装的扩展（不含内置扩展） */
-    fun loadInstalledExtensions(onResult: (Result<List<WebExtension>>) -> Unit) {
-        fun listFailure(cause: Throwable?) =
-            Result.failure<List<WebExtension>>(cause ?: IllegalStateException("GeckoView extension list failed"))
-
-        runCatching {
-            runtime.webExtensionController.list().accept({ list ->
-                // 内置扩展一律不暴露：强制暗色、广告隐藏、假冒站点拦截都是应用自己的功能，
-                // 出现在扩展列表里会让用户以为是可以自行卸载的第三方扩展。
-                // 只按内置 ID 排除，避免隐藏同样使用 zex- 前缀的第三方扩展。
-                val extensions = list?.filterNot { it.id in builtInExtensionIds }
-                if (extensions != null) {
-                    val installedIds = extensions.mapTo(HashSet()) { it.id }
-                    (actionExtensions.keys - installedIds).forEach(::removeExtensionActions)
-                    attachActionDelegates(extensions)
-                    publishExtensionActions()
-                }
-                onResult(if (extensions == null) listFailure(null) else Result.success(extensions))
-            }, { onResult(listFailure(it)) })
-        }.onFailure { onResult(listFailure(it)) }
-    }
-
     /** Takes ownership of the confirmed package until Gecko finishes installing it. */
     fun installExtension(
         file: File,
@@ -2169,9 +2148,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             else -> "https://www.google.com/search?q={query}"
         }
         return (template.takeIf { it.contains("{query}") } ?: "https://www.google.com/search?q={query}").replace("{query}", encoded)
-    }
-    init {
-        loadInstalledExtensions {}
     }
 
     override fun onCleared() {
