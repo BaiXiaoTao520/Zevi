@@ -1051,7 +1051,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val settings = storedSettings ?: return
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
-    val extensionPopup by browserViewModel.extensionPopup.collectAsState()
     browserViewModel.securityMode = settings.securityMode
     browserViewModel.syncSettings(settings)
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1465,45 +1464,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     }
 
     MaterialExpressiveTheme(colorScheme = colorScheme) {
-        // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
-        // 顶部留出拖动手柄的位置，避免误触把面板拖掉
-        val session = extensionPopup
-        if (session != null) key(session) {
-            val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            val popupScope = rememberCoroutineScope()
-            val closePopup: () -> Unit = {
-                popupScope.launch {
-                    runCatching { popupSheetState.hide() }
-                    browserViewModel.dismissExtensionPopup(session)
-                }
-            }
-            ModalBottomSheet(
-                onDismissRequest = { browserViewModel.dismissExtensionPopup(session) },
-                sheetState = popupSheetState,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                // 容器色跟随主题：扩展页面本身可能是白底，顶部留白会显得刺眼
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                // 关闭手势只留给顶部手柄：不禁用的话，扩展页面里上下滑动
-                // 会被底部面板的嵌套滚动接管，表现为「页面滑不动、面板跟着缩」
-                sheetGesturesEnabled = false,
-                dragHandle = {
-                    // 手柄本身仍可点按收起，保留一个不依赖滑动的出口
-                    Box(
-                        Modifier.fillMaxWidth().height(28.dp).clickable(onClick = closePopup),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BottomSheetDefaults.DragHandle()
-                    }
-                }
-            ) {
-                AndroidView(
-                    factory = { GeckoView(it).apply { setSession(session) } },
-                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
-                    onRelease = { it.releaseSession() }
-                )
-            }
-        }
-
         CompositionLocalProvider(LocalVibrantTheme provides isVibrantTheme(settings.colorTheme)) {
         Surface {
             Box(Modifier.fillMaxSize()) {
