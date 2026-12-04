@@ -1123,6 +1123,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         selected?.session?.reload()
     }
 
+    /** 强制深色扩展正在启用/停用：界面据此在开关位置显示加载态 */
+    private val _forceDarkApplying = MutableStateFlow(false)
+    val forceDarkApplying = _forceDarkApplying.asStateFlow()
+
     fun applyForceDark(dark: Boolean, force: Boolean) {
         runCatching {
             // 应用深色主题时向网页传入深色偏好（未适配的网页由内置扩展强制暗化）；
@@ -1139,8 +1143,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 lastForceDark = forceDarkEnabled
                 // 扩展启用是异步的：必须等 enable/disable 真正完成再刷新，
                 // 否则刷新发生在启用之前，页面仍是浅色，只能手动再刷一次
+                _forceDarkApplying.value = true
                 forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled) {
                     _tabs.value.forEach { tab -> runCatching { tab.session.reload() } }
+                    _forceDarkApplying.value = false
                 }
             } else {
                 forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled)
