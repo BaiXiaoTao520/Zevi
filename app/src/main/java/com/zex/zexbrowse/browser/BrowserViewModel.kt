@@ -739,6 +739,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         })
         val documentPrompts = documentPromptDelegate({ filePickerHandler }, { choicePromptHandler })
         session.setPromptDelegate(object : GeckoSession.PromptDelegate by documentPrompts {
+            // 明确在当前委托对象上处理选择框：<select> 下拉、单选、复选框组。
+            // 不实现时 Gecko 会把请求静默丢弃，表现就是「点下拉框没反应」。
+            override fun onChoicePrompt(
+                session: GeckoSession,
+                prompt: GeckoSession.PromptDelegate.ChoicePrompt
+            ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
+                documentPrompts.onChoicePrompt(session, prompt)
+
             /** alert()：纯提示，只能确认或关闭 */
             override fun onAlertPrompt(
                 session: GeckoSession,
