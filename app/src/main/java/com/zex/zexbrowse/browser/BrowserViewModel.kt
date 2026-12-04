@@ -1593,6 +1593,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
             val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
             val handler = choiceHandler()
+            android.util.Log.d(
+                "ZexChoice",
+                "choice prompt handler=${handler != null} items=${prompt.choices.size}"
+            )
             if (handler == null) {
                 result.complete(prompt.dismiss())
                 return result
