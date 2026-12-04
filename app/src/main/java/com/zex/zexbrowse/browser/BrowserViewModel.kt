@@ -9,6 +9,8 @@ package com.zex.zexbrowse.browser
 import android.app.Application
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
+import androidx.annotation.MainThread
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.zex.zexbrowse.BuildConfig
@@ -162,7 +164,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
     )
     private var lastColorScheme = GeckoRuntimeSettings.COLOR_SCHEME_SYSTEM
-    // 记录强制暗化扩展当前是否启用，用于在开关变化时触发页面重载使样式生效/失效
+    // Latest requested extension state, including updates still in flight.
     private var lastForceDark: Boolean? = null
     // 记录已应用到会话的 UA，避免重复设置导致无谓刷新；
     // 初始化为 null 表示“尚未应用任何 UA”，首次应用时按需设置
@@ -177,6 +179,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     // 每个标签最后一次真正加载过的 http(s) 地址。
     // 加载已确认失败但没有失败网址时，刷新可用它作为后备地址。
     private val lastRealUrls = HashMap<String, String>()
+    private val darkExtensionWaitDeadlines = HashMap<String, Long>()
     private val pendingLoadAttempts = HashMap<String, Int>()
     private val pendingLoadCallbacks = HashMap<String, Runnable>()
     // 已把会话挂到 GeckoView 上的标签 id。
@@ -282,23 +285,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             pendingInitialLoads[id] = normalize(initialUrl)
             expectedLoads[id] = pendingInitialLoads[id]!!
             android.util.Log.d("ZexIntent", "newTab initial url=${pendingInitialLoads[id]} id=$id")
-            // 强制深色开启但 Dark Reader 还没注册完时，首屏会先白一下；
-            // 这里等扩展就绪再发起首次加载，最多等 1.2 秒。
-            val app = forceDarkApplication()
-            if (lastForceDark == true && !app.darkExtensionReady) {
-                var waited = 0
-                fun waitReady() {
-                    if (app.darkExtensionReady || waited >= 1200 || _tabs.value.none { it.id == id }) {
-                        schedulePendingLoad(id)
-                        return
-                    }
-                    waited += 150
-                    mainHandler.postDelayed({ waitReady() }, 150)
-                }
-                waitReady()
-            } else {
-                schedulePendingLoad(id)
-            }
+            schedulePendingLoad(id)
         }
         return session
     }
@@ -333,7 +320,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         } ?: return false
         _selectedId.value = blankIncognito.id
         cancelPendingFailure(blankIncognito.id)
-        if (sessionAttachments[blankIncognito.id] == true) {
+        if (sessionAttachments[blankIncognito.id] == true && !forceDarkApplication().shouldWaitForDarkExtension) {
             runCatching { blankIncognito.session.loadUri(target) }
         } else {
             pendingInitialLoads[blankIncognito.id] = target
@@ -378,6 +365,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 把 tab.url 填成非空、并可能触发一次 onPageStart，从而提前清除待加载地址，
         // 表现为「打开了浏览器页却是空白标签」。只在真正的 http(s) 页面开始加载时才停止重试。
         if (tab == null) { clearPending(id); return }
+        if (forceDarkApplication().shouldWaitForDarkExtension) {
+            val now = SystemClock.uptimeMillis()
+            val deadline = darkExtensionWaitDeadlines.getOrPut(id) { now + DarkExtensionWaitMillis }
+            if (now < deadline) {
+                schedulePendingLoad(id, minOf(DarkExtensionPollMillis, deadline - now))
+                return
+            }
+        }
         val attempt = (pendingLoadAttempts[id] ?: 0) + 1
         if (attempt > MaxPendingLoadAttempts) {
             // 重试链跑完仍未开始加载：不能把用户留在空白页。
@@ -429,6 +424,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private fun clearPending(id: String) {
         cancelPendingLoadCallback(id)
         pendingInitialLoads.remove(id)
+        darkExtensionWaitDeadlines.remove(id)
         pendingLoadAttempts.remove(id)
     }
 
@@ -1142,31 +1138,34 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private val _forceDarkApplying = MutableStateFlow(false)
     val forceDarkApplying = _forceDarkApplying.asStateFlow()
 
+    private var pendingForceDarkApplications = 0
+    private var forceDarkUpdateFailed = false
+
+    @MainThread
     fun applyForceDark(dark: Boolean, force: Boolean) {
         runCatching {
-            // 应用深色主题时向网页传入深色偏好（未适配的网页由内置扩展强制暗化）；
-            // 浅色主题时传入浅色偏好，避免浅色应用里出现深色网页。
             val scheme = if (dark) GeckoRuntimeSettings.COLOR_SCHEME_DARK else GeckoRuntimeSettings.COLOR_SCHEME_LIGHT
-            // 强制暗化仅在「应用深色主题 + 开启强制适配」时生效；
-            // 关闭开关后必须真正停用内置扩展，否则网页仍会被强制暗化（历史遗留问题）。
+            // Force dark affects web content only when the app is in dark mode.
             val forceDarkEnabled = dark && force
-            val schemeChanged = lastColorScheme != scheme
-            val forceDarkChanged = lastForceDark != forceDarkEnabled
+            if (lastColorScheme == scheme && lastForceDark == forceDarkEnabled && !forceDarkUpdateFailed) return
+
             runtime.settings.setPreferredColorScheme(scheme)
-            if (schemeChanged || forceDarkChanged) {
-                lastColorScheme = scheme
-                lastForceDark = forceDarkEnabled
-                // 扩展启用是异步的：必须等 enable/disable 真正完成再刷新，
-                // 否则刷新发生在启用之前，页面仍是浅色，只能手动再刷一次
-                _forceDarkApplying.value = true
-                forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled) {
-                    _tabs.value.forEach { tab -> runCatching { tab.session.reload() } }
-                    _forceDarkApplying.value = false
+            lastColorScheme = scheme
+            lastForceDark = forceDarkEnabled
+            forceDarkUpdateFailed = false
+            _forceDarkApplying.value = ++pendingForceDarkApplications > 0
+            forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled) { error ->
+                _forceDarkApplying.value = --pendingForceDarkApplications > 0
+                // The application finishes requests in order. Only the latest result controls retry and reload.
+                if (pendingForceDarkApplications == 0) {
+                    forceDarkUpdateFailed = error != null
+                    if (error == null) {
+                        _tabs.value.filterNot { it.id in pendingInitialLoads }
+                            .forEach { tab -> runCatching { tab.session.reload() } }
+                    }
                 }
-            } else {
-                forceDarkApplication().setForceDarkExtensionEnabled(forceDarkEnabled)
             }
-        }
+        }.onFailure { android.util.Log.e("BrowserViewModel", "Unable to apply web color scheme", it) }
     }
 
     /**
@@ -1324,7 +1323,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 it.copy(restrictedEngine = null, beforeRestrictedUrl = "", fakeSite = null)
             } else it
         }
-        if (sessionAttachments[targetTab.id] == true) {
+        val isInitialLoad = targetTab.url.isBlank() || targetTab.url == "about:blank"
+        if (sessionAttachments[targetTab.id] == true &&
+            !(isInitialLoad && forceDarkApplication().shouldWaitForDarkExtension)
+        ) {
             // Stop any earlier retry from replacing this explicit navigation.
             clearPending(targetTab.id)
             expectedLoads[targetTab.id] = target
@@ -1692,6 +1694,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     private companion object {
         const val MaxPendingLoadAttempts = 20
         const val PendingLoadRetryMillis = 400L
+        const val DarkExtensionWaitMillis = 1200L
+        const val DarkExtensionPollMillis = 150L
         /** 失败确认延迟：等待可能的下载信号（onExternalResponse）到达，避免误弹错误页 */
         const val FailureConfirmDelayMillis = 900L
         /** 极少数情况下取不到默认 UA 时的兜底版本，取自构建配置，与依赖坐标保持同一来源 */

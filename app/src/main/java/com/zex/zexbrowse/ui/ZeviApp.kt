@@ -1138,6 +1138,22 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 本应用是否已被用户设为默认浏览器（用于决定是否展示设置项入口）
     var isDefaultBrowser by remember { mutableStateOf(isAppDefaultBrowser(context)) }
 
+    val useDarkTheme = when (settings.darkMode) {
+        "dark" -> true
+        "light" -> false
+        else -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
+
+    val forceDarkBusy by browserViewModel.forceDarkApplying.collectAsState()
+    LaunchedEffect(useDarkTheme, settings.forceDarkWeb) {
+        browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
+    }
+    val showingSiteSettings = navStack.last() == Page.SITE_SETTINGS
+    LaunchedEffect(showingSiteSettings) {
+        // Reopening the settings page can retry a failed update without changing the saved switch.
+        if (showingSiteSettings) browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
+    }
+
     // 外部链接（默认浏览器 / 其它应用打开/分享链接）：新建普通标签打开
     // 以 incomingUrlSeq 为 key，保证即使目标 URL 与上次完全相同也能重新触发，不丢链接
     LaunchedEffect(incomingUrlSeq, incomingUrl) {
@@ -1381,15 +1397,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         }
     }
 
-    val useDarkTheme = when (settings.darkMode) {
-        "dark" -> true
-        "light" -> false
-        else -> androidx.compose.foundation.isSystemInDarkTheme()
-    }
-
-    val forceDarkBusy by browserViewModel.forceDarkApplying.collectAsState()
-    LaunchedEffect(useDarkTheme, settings.forceDarkWeb, settings.userAgentMode, settings.customUserAgent, settings.simplifiedUserAgent) {
-        browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
+    LaunchedEffect(settings.userAgentMode, settings.customUserAgent, settings.simplifiedUserAgent) {
         browserViewModel.applyCurrentUserAgentToSelected()
     }
     // HTTPS-Only：开关或生效范围变化时同步到 Gecko 运行时
@@ -1478,6 +1486,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
+                                forceDarkBusy = forceDarkBusy,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1564,6 +1573,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
+                                forceDarkBusy = forceDarkBusy,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1693,6 +1703,7 @@ private fun PageContent(
     searchHistory: List<String>,
     settingsStore: SettingsStore,
     browserViewModel: BrowserViewModel,
+    forceDarkBusy: Boolean,
     scope: kotlinx.coroutines.CoroutineScope,
     context: Context,
     isDefaultBrowser: Boolean,

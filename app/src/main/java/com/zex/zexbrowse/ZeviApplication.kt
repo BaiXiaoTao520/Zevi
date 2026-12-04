@@ -8,6 +8,8 @@ package com.zex.zexbrowse
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.util.Log
+import androidx.annotation.MainThread
 import com.zex.zexbrowse.util.DebugUnlock
 import org.mozilla.geckoview.ContentBlocking
 import org.mozilla.geckoview.GeckoRuntime
@@ -60,45 +62,87 @@ class ZeviApplication : Application() {
      * 网页仍被强制暗化。
      */
     private var darkExtension: WebExtension? = null
-    // 用户最近一次请求的强制暗化状态；null 表示尚未同步过，此时不主动启用扩展
-    private var darkExtensionRequested: Boolean? = null
-    // 内置 Dark Reader 是否已注册完成；新建标签据此决定首屏是否要等一等
-    @Volatile
-    var darkExtensionReady: Boolean = false
-        private set
+    private data class DarkExtensionUpdate(val enabled: Boolean, val onComplete: (Throwable?) -> Unit)
 
+    // Registration, updates, and their Gecko callbacks are all handled on the main thread.
+    private val darkExtensionUpdates = ArrayDeque<DarkExtensionUpdate>()
+    private var registeringDarkExtension = false
+    private var applyingDarkExtension = false
+    private var darkExtensionReady = false
+    internal val shouldWaitForDarkExtension: Boolean
+        get() = darkExtensionUpdates.lastOrNull()?.enabled == true && !darkExtensionReady
+
+    @MainThread
     fun ensureDarkExtension() {
+        if (darkExtension != null || registeringDarkExtension) return
+        registeringDarkExtension = true
+
+        fun fail(error: Throwable) {
+            registeringDarkExtension = false
+            Log.e("ZeviApplication", "Dark Reader registration failed", error)
+            val failedUpdates = darkExtensionUpdates.toList()
+            darkExtensionUpdates.clear()
+            failedUpdates.forEach { it.onComplete(error) }
+        }
+
         runCatching {
             runtime.webExtensionController
                 .ensureBuiltIn("resource://android/assets/web_extensions/darkreader/", "addon@darkreader.org")
                 .accept({ extension: WebExtension? ->
-                    darkExtension = extension
-                    darkExtensionReady = true
-                    // 扩展注册完成后，按最近一次请求的状态应用启用/停用；
-                    // 若用户尚未操作过开关（darkExtensionRequested 为 null），则先不启用，
-                    // 由界面层首次同步设置时决定，避免默认打开强制暗化。
-                    darkExtensionRequested?.let { enabled -> runCatching { setForceDarkExtensionEnabled(enabled) } }
-                }, { _: Throwable? -> })
-        }
+                    if (extension == null) {
+                        fail(IllegalStateException("Dark Reader registration returned no extension"))
+                    } else {
+                        registeringDarkExtension = false
+                        darkExtension = extension
+                        applyNextDarkExtensionUpdate()
+                    }
+                }, { error: Throwable? ->
+                    fail(error ?: IllegalStateException("Dark Reader registration failed"))
+                })
+        }.onFailure(::fail)
     }
 
     /**
      * 启用/停用内置暗色扩展。停用后网页完全按自身与系统偏好渲染；
      * 强制暗化仅影响网页内容，不改变应用自身的深浅色主题。
      */
-    fun setForceDarkExtensionEnabled(enabled: Boolean, onApplied: () -> Unit = {}) {
-        darkExtensionRequested = enabled
+    @MainThread
+    fun setForceDarkExtensionEnabled(enabled: Boolean, onComplete: (Throwable?) -> Unit) {
+        darkExtensionReady = false
+        darkExtensionUpdates.addLast(DarkExtensionUpdate(enabled, onComplete))
+        if (darkExtension == null) ensureDarkExtension() else applyNextDarkExtensionUpdate()
+    }
+
+    private fun applyNextDarkExtensionUpdate() {
+        if (applyingDarkExtension) return
         val extension = darkExtension ?: return
+        val update = darkExtensionUpdates.firstOrNull() ?: return
+        applyingDarkExtension = true
+
+        fun finish(error: Throwable?) {
+            darkExtensionUpdates.removeFirst()
+            // A terminal failure releases the load gate when no newer enable is pending.
+            darkExtensionReady = error == null && update.enabled && darkExtensionUpdates.isEmpty()
+            if (error != null) Log.e("ZeviApplication", "Dark Reader update failed (enabled=${update.enabled})", error)
+            applyingDarkExtension = false
+            update.onComplete(error)
+            applyNextDarkExtensionUpdate()
+        }
+
         runCatching {
             val controller = runtime.webExtensionController
-            if (enabled) {
+            val result = if (update.enabled) {
                 controller.enable(extension, WebExtensionController.EnableSource.APP)
-                    .accept({ _: WebExtension? -> onApplied() }, { _: Throwable? -> })
             } else {
                 controller.disable(extension, WebExtensionController.EnableSource.APP)
-                    .accept({ _: WebExtension? -> onApplied() }, { _: Throwable? -> })
             }
-        }
+            result.accept({ updated: WebExtension? ->
+                if (updated != null) darkExtension = updated
+                finish(if (updated == null) IllegalStateException("Dark Reader update returned no extension") else null)
+            }, { error: Throwable? ->
+                finish(error ?: IllegalStateException("Dark Reader update failed"))
+            })
+        }.onFailure(::finish)
     }
 
     // ────────────────────────────────────────────────────────────────
