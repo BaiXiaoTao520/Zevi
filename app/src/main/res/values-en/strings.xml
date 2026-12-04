@@ -96,8 +96,6 @@
     <string name="update_beta_warning">You are about to update to a Beta build. It may be unstable, please proceed with caution.</string>
     <string name="update_beta_download">Download in browser</string>
     <string name="home_menu_title">More</string>
-    <string name="home_menu_extensions">Extensions</string>
-    <string name="home_menu_extensions_desc">Add and manage browser extensions</string>
     <string name="home_menu_tabs">Tabs</string>
     <string name="home_menu_history">History</string>
     <string name="home_menu_settings">Browser settings</string>
