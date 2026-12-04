@@ -282,8 +282,23 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             pendingInitialLoads[id] = normalize(initialUrl)
             expectedLoads[id] = pendingInitialLoads[id]!!
             android.util.Log.d("ZexIntent", "newTab initial url=${pendingInitialLoads[id]} id=$id")
-            // Queue the first attempt even if the attachment callback has not arrived.
-            schedulePendingLoad(id)
+            // 强制深色开启但 Dark Reader 还没注册完时，首屏会先白一下；
+            // 这里等扩展就绪再发起首次加载，最多等 1.2 秒。
+            val app = forceDarkApplication()
+            if (lastForceDark == true && !app.darkExtensionReady) {
+                var waited = 0
+                fun waitReady() {
+                    if (app.darkExtensionReady || waited >= 1200 || _tabs.value.none { it.id == id }) {
+                        schedulePendingLoad(id)
+                        return
+                    }
+                    waited += 150
+                    mainHandler.postDelayed({ waitReady() }, 150)
+                }
+                waitReady()
+            } else {
+                schedulePendingLoad(id)
+            }
         }
         return session
     }

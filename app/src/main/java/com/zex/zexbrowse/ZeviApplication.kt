@@ -62,6 +62,10 @@ class ZeviApplication : Application() {
     private var darkExtension: WebExtension? = null
     // 用户最近一次请求的强制暗化状态；null 表示尚未同步过，此时不主动启用扩展
     private var darkExtensionRequested: Boolean? = null
+    // 内置 Dark Reader 是否已注册完成；新建标签据此决定首屏是否要等一等
+    @Volatile
+    var darkExtensionReady: Boolean = false
+        private set
 
     fun ensureDarkExtension() {
         runCatching {
@@ -69,6 +73,7 @@ class ZeviApplication : Application() {
                 .ensureBuiltIn("resource://android/assets/web_extensions/darkreader/", "addon@darkreader.org")
                 .accept({ extension: WebExtension? ->
                     darkExtension = extension
+                    darkExtensionReady = true
                     // 扩展注册完成后，按最近一次请求的状态应用启用/停用；
                     // 若用户尚未操作过开关（darkExtensionRequested 为 null），则先不启用，
                     // 由界面层首次同步设置时决定，避免默认打开强制暗化。
