@@ -5633,7 +5633,6 @@ private fun BrowserScreen(
     // 工具箱面板：原底部工具栏的全部入口都收在这里
     var showToolbox by remember { mutableStateOf(false) }
     // 工具箱里的「扩展管理」：先收起工具箱，再单独弹出已安装扩展列表
-    var showExtensionSheet by remember { mutableStateOf(false) }
     // 扩展按钮只出现在扩展管理页，工具箱保持固定几格，避免装多了把面板挤爆
     val riskySiteWarnings by viewModel.riskySiteWarnings.collectAsState()
     val context = LocalContext.current
@@ -6019,7 +6018,7 @@ private fun BrowserScreen(
             onToggleDesktop = viewModel::toggleDesktopUserAgent,
             onToggleBookmark = toggleBookmark,
             onDownloads = onDownloads,
-            onExtensions = { showExtensionSheet = true },
+            onExtensions = {},
             onSettings = onSettings,
             onDismiss = { showToolbox = false }
         )
@@ -6053,24 +6052,6 @@ private fun BrowserScreen(
         )
     }
 
-    if (showExtensionSheet) {
-        ExtensionQuickSheet(
-            viewModel = viewModel,
-            onOpenPopup = { id ->
-                showExtensionSheet = false
-                viewModel.clickExtensionAction(id)
-            },
-            onDetail = { id ->
-                showExtensionSheet = false
-                onExtensionDetail(id)
-            },
-            onManageAll = {
-                showExtensionSheet = false
-                onExtensions()
-            },
-            onDismiss = { showExtensionSheet = false }
-        )
-    }
     linkMenu?.let { request ->
         key(request) {
             LinkMenuSheet(
