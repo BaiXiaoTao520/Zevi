@@ -2078,7 +2078,6 @@ private fun HomeHeader(onMenu: () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun HomeMenuSheet(
-    onExtensions: () -> Unit,
     onTabs: () -> Unit,
     tabCount: Int,
     onHistory: () -> Unit,
@@ -2224,7 +2223,7 @@ private fun ClockText() {
  * @param onTabs 从首页进入标签管理
  */
 @Composable
-private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, onRemoveSearchHistory: (String) -> Unit, setQuickSites: (String) -> Unit, onOpen: (String) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit, onExtensions: () -> Unit, onAppRecommendations: () -> Unit, tabCount: Int = 0, onTabs: () -> Unit = {}) {
+private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, onRemoveSearchHistory: (String) -> Unit, setQuickSites: (String) -> Unit, onOpen: (String) -> Unit, onHistory: () -> Unit, onSettings: () -> Unit, onAppRecommendations: () -> Unit, tabCount: Int = 0, onTabs: () -> Unit = {}) {
     // 首页可能复用无痕标签；输入内容不能写入 Activity 的 savedInstanceState。
     var query by remember { mutableStateOf("") }
     val bookmarks = remember(settings.quickSites) { decodeBookmarks(settings.quickSites) }
@@ -2425,7 +2424,6 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
 
     if (showMenu) {
         HomeMenuSheet(
-            onExtensions = onExtensions,
             onTabs = onTabs,
             tabCount = tabCount,
             onHistory = onHistory,
@@ -2435,23 +2433,6 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
     }
 }
 
-
-/**
- * 浏览器工具箱里的扩展快捷面板。
- *
- * 只做两件事：点行打开扩展自己的设置页，点齿轮进详情页管理。
- * 完整的安装/卸载入口放在扩展管理页，避免这里塞成第二个设置页。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-/**
- * 扩展专属浏览页。
- *
- * 扩展的设置页（moz-extension://…）单独一页打开，配自己的刷新与强制退出：
- * 扩展页面偶尔会卡在加载中，没有这个出口用户只能杀进程。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 @Composable
 private fun DocumentPromptHost(viewModel: BrowserViewModel) {
     val context = LocalContext.current
@@ -2528,32 +2509,6 @@ private fun DocumentPromptHost(viewModel: BrowserViewModel) {
     }
 }
 
-/**
- * 单个扩展的详情页。
- *
- * 只放管理动作：启停、是否允许隐私浏览、详情与权限说明、移除。
- * 扩展自己的功能设置不在这里，点扩展名会打开作者提供的设置页。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-/**
- * 扩展管理页。
- *
- * 两个分区：已安装（可启停、可卸载）与热门推荐（一键安装）。
- * 安装走 GeckoView 的 WebExtensionController，扩展包来自 addons.mozilla.org，
- * 安装前先落一份到缓存：既确认地址可达，也让「取消」有实体的东西可删。
- */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-/** 已安装扩展行：名称 + 版本 + 启停开关 + 卸载 */
-@Composable
-/**
- * 扩展安装确认面板。
- *
- * 点面板外任意位置等于取消：直接收起并把已下载的扩展包删掉。
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
 /**
  * 应用推荐页的屏幕状态。
  *
@@ -4223,7 +4178,6 @@ private fun BrowserToolboxSheet(
     onToggleDesktop: () -> Unit,
     onToggleBookmark: () -> Unit,
     onDownloads: () -> Unit,
-    onExtensions: () -> Unit,
     onSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -4425,8 +4379,6 @@ private fun BrowserScreen(
     settingsStore: SettingsStore,
     onTabs: (Boolean) -> Unit,
     onDownloads: () -> Unit,
-    onExtensions: () -> Unit,
-    onExtensionDetail: (String) -> Unit,
     onSettings: () -> Unit,
     onIncognitoHome: () -> Unit,
     onAllTabsClosed: () -> Unit,
@@ -4805,7 +4757,6 @@ private fun BrowserScreen(
             onToggleDesktop = viewModel::toggleDesktopUserAgent,
             onToggleBookmark = toggleBookmark,
             onDownloads = onDownloads,
-            onExtensions = {},
             onSettings = onSettings,
             onDismiss = { showToolbox = false }
         )
@@ -5776,7 +5727,6 @@ private fun SettingsScreen(
     onSecurity: () -> Unit,
     onAdBlock: () -> Unit,
     onNotification: () -> Unit,
-    onExtensions: () -> Unit,
     onAdvancedSettings: () -> Unit,
     onNetworkDiagnostics: () -> Unit,
     onAbout: () -> Unit,
