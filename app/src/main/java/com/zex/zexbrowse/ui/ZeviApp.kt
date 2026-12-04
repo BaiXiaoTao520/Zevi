@@ -1803,6 +1803,12 @@ private fun PageContent(
                 if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
         )
+        Page.EXTENSIONS -> ExtensionsScreen(
+            viewModel = browserViewModel,
+            onOpenBrowser = openBrowser,
+            onBack = goBack
+        )
+        Page.EXTENSION_DETAIL, Page.EXTENSION_PAGE -> { /* 已停用的扩展页面 */ }
         Page.SETTINGS -> SettingsScreen(
             settings = settings,
             isDefaultBrowser = isDefaultBrowser,
@@ -1822,6 +1828,7 @@ private fun PageContent(
             onSecurity = { navigate(Page.SECURITY) },
             onAdBlock = { navigate(Page.ADBLOCK) },
             onNotification = { navigate(Page.NOTIFICATION) },
+            onExtensions = { navigate(Page.EXTENSIONS) },
             onAdvancedSettings = { navigate(Page.ADVANCED_SETTINGS) },
             onNetworkDiagnostics = { navigate(Page.NETWORK_DIAGNOSTICS) },
             onAbout = { navigate(Page.ABOUT) },
@@ -2973,7 +2980,6 @@ private fun ExtensionDetailScreen(
 private fun ExtensionsScreen(
     viewModel: BrowserViewModel,
     onOpenBrowser: () -> Unit,
-    onExtensionDetail: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -3204,7 +3210,6 @@ private fun ExtensionsScreen(
                         iconUrl = recommendedExtensions
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
-                        onOpen = { onExtensionDetail(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
@@ -3443,7 +3448,6 @@ private fun InstalledExtensionRow(
     version: String,
     enabled: Boolean,
     iconUrl: String?,
-    onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -3481,13 +3485,8 @@ private fun InstalledExtensionRow(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            // 点名称区域打开扩展自己的面板：扩展按钮不再占用工具箱，
-            // 入口收敛到管理页，装再多也不会把工具箱挤爆
             Column(
-                Modifier.weight(1f)
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable(onClick = onOpen)
-                    .padding(vertical = 2.dp)
+                Modifier.weight(1f).padding(vertical = 2.dp)
             ) {
                 Text(
                     name,
@@ -7018,6 +7017,7 @@ private fun SettingsScreen(
     onSecurity: () -> Unit,
     onAdBlock: () -> Unit,
     onNotification: () -> Unit,
+    onExtensions: () -> Unit,
     onAdvancedSettings: () -> Unit,
     onNetworkDiagnostics: () -> Unit,
     onAbout: () -> Unit,
@@ -7099,11 +7099,13 @@ private fun SettingsScreen(
     val entryAdBlock = stringResource(R.string.ad_block_title)
     val entryNotification = stringResource(R.string.notification_title)
     val entryNotificationSub = stringResource(R.string.notification_sub)
+    val entryExtensions = stringResource(R.string.home_menu_extensions)
+    val entryExtensionsSub = stringResource(R.string.home_menu_extensions_desc)
     val entryAdvanced = stringResource(R.string.debug_section_advanced)
     val entryAdvancedSub = stringResource(R.string.advanced_sub)
     // 调试入口只在内存解锁后才追加到列表末尾；未解锁时完全不出现
     val debugUnlocked = DebugUnlock.unlocked
-    val entries = remember(isDefaultBrowser, settings.cookiesEnabled, settings.clearOnExit, debugUnlocked, entryGeneral, entryLanguage, entryLanguageSub, entrySite, entryWebsiteSub, entryWebPerm, entryWebPermSub, entrySecurity, entryHistory, entryHistorySub, entryBookmarks, entryBookmarksSub, entryDefaultBrowser, entryDefaultBrowserSub, entryNetDiag, entryNetDiagSub, entryAbout, entryAboutSub, entryContact, entryContactSub, entryGeneralSub, entryPrivacy, entryAdBlock, settings.adBlockEnabled, entryNotification, entryNotificationSub, entryAdvanced, entryAdvancedSub) {
+    val entries = remember(isDefaultBrowser, settings.cookiesEnabled, settings.clearOnExit, debugUnlocked, entryGeneral, entryLanguage, entryLanguageSub, entrySite, entryWebsiteSub, entryWebPerm, entryWebPermSub, entrySecurity, entryHistory, entryHistorySub, entryBookmarks, entryBookmarksSub, entryDefaultBrowser, entryDefaultBrowserSub, entryNetDiag, entryNetDiagSub, entryAbout, entryAboutSub, entryContact, entryContactSub, entryGeneralSub, entryPrivacy, entryAdBlock, settings.adBlockEnabled, entryNotification, entryNotificationSub, entryExtensions, entryExtensionsSub, entryAdvanced, entryAdvancedSub) {
         listOfNotNull(
             SettingsEntryItem(entryGeneral, entryGeneralSub, Icons.Rounded.Tune, onGeneralSettings),
             SettingsEntryItem(entryLanguage, entryLanguageSub, Icons.Rounded.Public, onLanguage),
@@ -7113,6 +7115,7 @@ private fun SettingsScreen(
             SettingsEntryItem(entrySecurity, securityModeSubtitle(context, settings), Icons.Rounded.GppGood, onSecurity),
             SettingsEntryItem(entryAdBlock, adBlockSubtitle(context, settings), Icons.Rounded.Block, onAdBlock),
             SettingsEntryItem(entryNotification, entryNotificationSub, Icons.Rounded.Notifications, onNotification),
+            SettingsEntryItem(entryExtensions, entryExtensionsSub, Icons.Rounded.Extension, onExtensions),
             SettingsEntryItem(entryHistory, entryHistorySub, Icons.Default.History, onHistory),
             SettingsEntryItem(entryBookmarks, entryBookmarksSub, Icons.Rounded.Bookmarks, onBookmarks),
             SettingsEntryItem(entryDefaultBrowser, entryDefaultBrowserSub, Icons.Rounded.Public, onSetDefaultBrowser, accent = true),
