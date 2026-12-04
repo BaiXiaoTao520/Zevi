@@ -1117,16 +1117,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
             navStack = withoutTabs + Page.BROWSER
         }
     }
-    LaunchedEffect(browserViewModel) {
-        browserViewModel.extensionNavigation.collect { event ->
-            when {
-                event == BrowserViewModel.ExtensionNavigation.FOREGROUND_TAB &&
-                    ownsExtensionPage() -> openBrowser()
-                event == BrowserViewModel.ExtensionNavigation.OPTIONS_PAGE &&
-                    navStack.last() != Page.EXTENSION_PAGE -> navigate(Page.EXTENSION_PAGE)
-            }
-        }
-    }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
     // 只退一层会停在已失效的高级页，看起来像没退干净。
     val exitDebugMode: () -> Unit = {
@@ -1812,27 +1802,6 @@ private fun PageContent(
                 // 普通新标签同样要替换掉标签管理页，否则返回键会先回到标签管理
                 if (incognito) navigate(Page.INCOGNITO) else openBrowser()
             }
-        )
-        Page.EXTENSIONS -> ExtensionsScreen(
-            viewModel = browserViewModel,
-            onOpenBrowser = openBrowser,
-            onExtensionDetail = { id ->
-                onExtensionDetailIdChange(id)
-                navigate(Page.EXTENSION_DETAIL)
-            },
-            onBack = goBack
-        )
-        Page.EXTENSION_PAGE -> ExtensionPageScreen(
-            viewModel = browserViewModel,
-            ownsNavigationEntry = ownsExtensionPage,
-            onHome = resetToHome,
-            onBack = goBack
-        )
-        Page.EXTENSION_DETAIL -> ExtensionDetailScreen(
-            viewModel = browserViewModel,
-            extensionId = extensionDetailId,
-            onOpenExtensionPage = { navigate(Page.EXTENSION_PAGE) },
-            onBack = goBack
         )
         Page.SETTINGS -> SettingsScreen(
             settings = settings,
