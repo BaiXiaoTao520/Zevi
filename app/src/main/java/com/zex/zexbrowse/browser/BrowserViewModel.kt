@@ -746,6 +746,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 prompt: GeckoSession.PromptDelegate.ChoicePrompt
             ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> =
                 documentPrompts.onChoicePrompt(session, prompt)
+                    ?: GeckoResult.fromValue(prompt.dismiss())
 
             /** alert()：纯提示，只能确认或关闭 */
             override fun onAlertPrompt(
