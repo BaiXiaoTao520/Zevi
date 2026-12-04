@@ -303,11 +303,6 @@ import com.zex.zexbrowse.util.DebugInfo
 import com.zex.zexbrowse.util.DebugSettingsSnapshot
 import com.zex.zexbrowse.util.DebugUnlock
 import com.zex.zexbrowse.util.RootInstaller
-import com.zex.zexbrowse.data.AmoIcons
-import com.zex.zexbrowse.data.CatalogExtension
-import com.zex.zexbrowse.data.copyExtensionPackage
-import com.zex.zexbrowse.data.downloadExtensionPackage
-import com.zex.zexbrowse.data.recommendedExtensions
 import org.mozilla.geckoview.WebExtension
 import com.zex.zexbrowse.download.DownloadManager
 import com.zex.zexbrowse.data.SecurityScanner
@@ -2461,12 +2456,6 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
     }
 }
 
-/** 待确认安装的扩展：扩展包已经落到本地缓存，取消时直接删掉 */
-private data class PendingExtensionInstall(
-    val extension: CatalogExtension,
-    val file: File,
-    val sizeBytes: Long
-)
 
 /**
  * 浏览器工具箱里的扩展快捷面板。
@@ -2656,82 +2645,6 @@ private fun InstalledExtensionRow(
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(18.dp)
                 )
-            }
-        }
-    }
-}
-
-/** 推荐扩展行：真实图标 + 名称 + 简介 + 右侧安装按钮 */
-@Composable
-private fun RecommendedExtensionRow(
-    extension: CatalogExtension,
-    iconUrl: String?,
-    installed: Boolean,
-    installing: Boolean,
-    canAdd: Boolean,
-    onAdd: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (iconUrl != null) {
-                AsyncImage(
-                    model = iconUrl,
-                    contentDescription = extension.name,
-                    modifier = Modifier.size(36.dp).clip(MaterialTheme.shapes.small),
-                    contentScale = ContentScale.Crop
-                )
-            } else {
-                Surface(
-                    modifier = Modifier.size(36.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Extension,
-                            null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(extension.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    stringResource(extension.summaryRes),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            when {
-                installing -> CircularProgressIndicator(
-                    modifier = Modifier.size(22.dp),
-                    strokeWidth = 2.dp
-                )
-                installed -> Text(
-                    stringResource(R.string.extensions_badge_installed),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                else -> IconButton(onClick = onAdd, enabled = canAdd, modifier = Modifier.size(36.dp)) {
-                    Icon(
-                        Icons.Default.Add,
-                        stringResource(R.string.extensions_add_title),
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             }
         }
     }
@@ -4708,50 +4621,6 @@ private fun BrowserScreen(
     }
 
     viewModel.onExternalDownload = { url -> scope.launch { downloadUrl = url } }
-
-    // 网页里的扩展安装请求（addons.mozilla.org 的「添加到 Firefox」）：
-    // 先下载扩展包拿到体积，再复用扩展管理页那套确认面板
-    var pendingWebExtension by remember { mutableStateOf<PendingExtensionInstall?>(null) }
-    var webExtensionBusy by remember { mutableStateOf(false) }
-    DisposableEffect(viewModel) {
-        val handler: (String) -> Unit = { url ->
-            scope.launch {
-                if (webExtensionBusy || pendingWebExtension != null) return@launch
-                webExtensionBusy = true
-                // 网页自己的按钮状态由 AMO 的安装 API 驱动，GeckoView 不提供，
-                // 点了之后按钮会一直停在「添加到 Firefox」；这里立刻给一条提示，
-                // 让用户知道应用已经在处理，而不是点了个没反应的按钮
-                Toast.makeText(context, context.getString(R.string.extensions_fetching), Toast.LENGTH_SHORT).show()
-                var ownedFile: File? = null
-                try {
-                    ownedFile = runCatching { File.createTempFile("ext_web_", ".xpi", context.cacheDir) }.getOrNull()
-                    val file = ownedFile?.let { downloadExtensionPackage(it, url) }
-                    if (file == null) {
-                        Toast.makeText(context, context.getString(R.string.extensions_fetch_failed), Toast.LENGTH_SHORT).show()
-                    } else {
-                        val name = Uri.parse(url).lastPathSegment.orEmpty().substringBeforeLast('.')
-                            .ifBlank { file.name.substringBeforeLast('.') }
-                        pendingWebExtension = PendingExtensionInstall(
-                            extension = CatalogExtension(slug = "", name = name, summaryRes = R.string.extensions_add_title, extensionId = ""),
-                            file = file,
-                            sizeBytes = file.length()
-                        )
-                        ownedFile = null
-                    }
-                } finally {
-                    ownedFile?.delete()
-                    webExtensionBusy = false
-                }
-            }
-        }
-        viewModel.onExtensionInstallRequest = handler
-        onDispose {
-            if (viewModel.onExtensionInstallRequest === handler) viewModel.onExtensionInstallRequest = {}
-            val item = pendingWebExtension
-            pendingWebExtension = null
-            item?.file?.delete()
-        }
-    }
 
     // 正在展示的护盾说明
     var securityDetail by remember { mutableStateOf<Pair<String, SecurityScanner.RiskAssessment>?>(null) }
