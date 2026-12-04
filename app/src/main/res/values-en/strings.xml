@@ -125,6 +125,7 @@
     <string name="extensions_update_sheet_hint">New versions are fetched from the extension\'s official source; extensions reload briefly during the update.</string>
     <string name="extensions_update_cancel">Cancel</string>
     <string name="extensions_update_confirm">Update</string>
+    <string name="extensions_update_failed">Update failed</string>
     <string name="extensions_update_done">Updated %1$d extension(s)</string>
     <string name="extensions_installed">Installed</string>
     <string name="extensions_recommended">Recommended</string>

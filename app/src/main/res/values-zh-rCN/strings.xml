@@ -125,6 +125,7 @@
     <string name="extensions_update_sheet_hint">将从扩展官方渠道拉取新版本，更新期间扩展会短暂重载。</string>
     <string name="extensions_update_cancel">取消</string>
     <string name="extensions_update_confirm">更新</string>
+    <string name="extensions_update_failed">更新失败</string>
     <string name="extensions_update_done">已更新 %1$d 个扩展</string>
     <string name="extensions_installed">已安装</string>
     <string name="extensions_recommended">热门推荐</string>

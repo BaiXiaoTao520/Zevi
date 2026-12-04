@@ -77,6 +77,8 @@ data class ChoicePromptData(
 /** 网页对话框的种类：alert() / confirm() / prompt() */
 enum class AlertPromptKind { ALERT, CONFIRM, TEXT }
 
+internal enum class ExtensionUpdateStatus { UPDATING, UPDATED, UNCHANGED, FAILED }
+
 /** 网页对话框的快照 */
 data class AlertPromptData(
     val message: String,
@@ -1448,7 +1450,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * GeckoView 没有「只检查不更新」的接口，update() 会直接下载并安装新版本，
      * 所以界面上先让用户确认，再调用这里。
      */
-    fun updateExtensions(extensions: List<WebExtension>, onDone: (Int) -> Unit) {
+    internal fun updateExtensions(
+        extensions: List<WebExtension>,
+        onProgress: (String, ExtensionUpdateStatus) -> Unit,
+        onDone: (Int) -> Unit
+    ) {
         if (extensions.isEmpty()) {
             onDone(0)
             return
@@ -1473,25 +1479,38 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         val completion = GeckoResult<Unit>()
         extensionUpdateCompletion = completion
-        val remaining = java.util.concurrent.atomic.AtomicInteger(extensions.size)
-        val updated = java.util.concurrent.atomic.AtomicInteger(0)
-        fun finish() {
-            if (remaining.decrementAndGet() == 0) {
+        var updated = 0
+        // 逐个更新：并发更新时扩展之间会互相重载、权限提示也容易挤在一起，
+        // 串行执行虽然慢一点，但每一步的状态都是确定的
+        fun step(index: Int) {
+            if (index >= extensions.size) {
                 if (controller.promptDelegate === delegate) controller.setPromptDelegate(null)
                 extensionUpdateCompletion = null
                 completion.complete(Unit)
-                onDone(updated.get())
+                onDone(updated)
+                return
             }
-        }
-        extensions.forEach { extension ->
+            val extension = extensions[index]
+            onProgress(extension.id, ExtensionUpdateStatus.UPDATING)
             val before = extension.metaData.version
+            fun finish(status: ExtensionUpdateStatus) {
+                if (status == ExtensionUpdateStatus.UPDATED) updated++
+                onProgress(extension.id, status)
+                step(index + 1)
+            }
             runCatching {
                 controller.update(extension).accept({ result ->
-                    if (result != null && result.metaData.version != before) updated.incrementAndGet()
-                    finish()
-                }, { finish() })
-            }.onFailure { finish() }
+                    finish(
+                        if (result != null && result.metaData.version != before) {
+                            ExtensionUpdateStatus.UPDATED
+                        } else {
+                            ExtensionUpdateStatus.UNCHANGED
+                        }
+                    )
+                }, { finish(ExtensionUpdateStatus.FAILED) })
+            }.onFailure { finish(ExtensionUpdateStatus.FAILED) }
         }
+        step(0)
     }
 
     /** 列出用户安装的扩展（不含内置扩展） */
@@ -1893,9 +1912,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         actionExtensions.values.forEach { attachSessionActionDelegate(it, popup) }
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
-                // 扩展在面板里点按钮时经常顺手 window.close()（例如篡改猴「检查更新」），
-                // 自动收起会让用户以为操作失败，还得重新打开一次。
-                // 关闭交给用户：点顶部横条或点面板外部。
+                // 延迟 300ms 再收起：扩展常见的做法是「关掉旧面板再打开新面板」，
+                // 立刻收起会让面板闪一下；这段时间内若已换了新面板就不再处理。
+                // 超时后仍无新面板则收起，避免留下内容失效的空壳盖住网页。
+                mainHandler.postDelayed({
+                    if (_extensionPopup.value === session) dismissExtensionPopup()
+                }, 300)
             }
         }
         // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），

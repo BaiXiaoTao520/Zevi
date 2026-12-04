@@ -211,6 +211,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -272,6 +273,7 @@ import com.zex.zexbrowse.PromotedNotification
 import com.zex.zexbrowse.browser.AlertPromptData
 import com.zex.zexbrowse.browser.BrowserViewModel
 import com.zex.zexbrowse.browser.ChoicePromptData
+import com.zex.zexbrowse.browser.ExtensionUpdateStatus
 import com.zex.zexbrowse.data.BrowserNotice
 import com.zex.zexbrowse.data.BrowserSettings
 import com.zex.zexbrowse.data.CUSTOM_SEARCH_PREFIX
@@ -3064,6 +3066,7 @@ private fun ExtensionsScreen(
     var latestRefresh by remember { mutableStateOf(0L) }
     var showUpdateSheet by remember { mutableStateOf(false) }
     var updating by remember { mutableStateOf(false) }
+    val updateStatusById = remember { mutableStateMapOf<String, ExtensionUpdateStatus>() }
     val changedSinceRefresh = remember { mutableSetOf<String>() }
 
     DisposableEffect(Unit) {
@@ -3221,14 +3224,29 @@ private fun ExtensionsScreen(
                     }
                 }
             }
-            item { SectionHeader(stringResource(R.string.extensions_installed)) }
-            if (installed.isNotEmpty()) {
-                item {
-                    TextButton(
-                        onClick = { showUpdateSheet = true },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.extensions_check_updates))
+            item {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        stringResource(R.string.extensions_installed),
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (installed.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                updateStatusById.clear()
+                                showUpdateSheet = true
+                            },
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                stringResource(R.string.extensions_check_updates),
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
                 }
             }
@@ -3383,11 +3401,28 @@ private fun ExtensionsScreen(
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            ext.metaData.version.orEmpty(),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        when (updateStatusById[ext.id]) {
+                            ExtensionUpdateStatus.UPDATING -> CircularProgressIndicator(
+                                modifier = Modifier.size(14.dp),
+                                strokeWidth = 2.dp
+                            )
+                            ExtensionUpdateStatus.UPDATED -> Icon(
+                                Icons.Default.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            ExtensionUpdateStatus.FAILED -> Text(
+                                stringResource(R.string.extensions_update_failed),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                            else -> Text(
+                                ext.metaData.version.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
@@ -3400,20 +3435,35 @@ private fun ExtensionsScreen(
                         onClick = {
                             if (updating) return@Button
                             updating = true
-                            viewModel.updateExtensions(installed) { count ->
-                                updating = false
-                                showUpdateSheet = false
-                                Toast.makeText(
-                                    context,
-                                    context.getString(R.string.extensions_update_done, count),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                refresh()
-                            }
+                            updateStatusById.clear()
+                            viewModel.updateExtensions(
+                                installed,
+                                onProgress = { id, status -> updateStatusById[id] = status },
+                                onDone = { count ->
+                                    updating = false
+                                    if (ExtensionUpdateStatus.FAILED !in updateStatusById.values) {
+                                        showUpdateSheet = false
+                                    }
+                                    Toast.makeText(
+                                        context,
+                                        context.getString(R.string.extensions_update_done, count),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                    refresh()
+                                }
+                            )
                         },
                         enabled = !updating
                     ) {
-                        Text(stringResource(R.string.extensions_update_confirm))
+                        if (updating) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        } else {
+                            Text(stringResource(R.string.extensions_update_confirm))
+                        }
                     }
                 }
             }
