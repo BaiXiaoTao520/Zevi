@@ -1592,15 +1592,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             prompt: GeckoSession.PromptDelegate.ChoicePrompt
         ): GeckoResult<GeckoSession.PromptDelegate.PromptResponse> {
             val result = GeckoResult<GeckoSession.PromptDelegate.PromptResponse>()
-            val handler = choiceHandler()
-            android.util.Log.d(
-                "ZexChoice",
-                "choice prompt handler=${handler != null} items=${prompt.choices.size}"
-            )
-            if (handler == null) {
-                result.complete(prompt.dismiss())
-                return result
-            }
             val labels = mutableListOf<String>()
             val real = mutableListOf<GeckoSession.PromptDelegate.ChoicePrompt.Choice>()
             prompt.choices.forEach choiceLoop@{ choice ->
@@ -1622,18 +1613,35 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             val multiple = prompt.type == GeckoSession.PromptDelegate.ChoicePrompt.Type.MULTIPLE
             // 选中状态挂在每个 Choice 上，不是 prompt 上的下标
             val selected = real.indices.filter { real[it].selected }.toSet()
-            handler(ChoicePromptData(labels, selected, multiple)) { picked ->
+            val data = ChoicePromptData(labels, selected, multiple)
+            val respond: (Set<Int>?) -> Unit = { picked ->
                 if (picked == null) {
                     result.complete(prompt.dismiss())
-                    return@handler
-                }
-                val chosen = picked.filter { it in real.indices }.sorted().map { real[it] }
-                when {
-                    chosen.isEmpty() && (!multiple || picked.isNotEmpty()) -> result.complete(prompt.dismiss())
-                    multiple -> result.complete(prompt.confirm(chosen.toTypedArray()))
-                    else -> result.complete(prompt.confirm(chosen.first()))
+                } else {
+                    val chosen = picked.filter { it in real.indices }.sorted().map { real[it] }
+                    when {
+                        chosen.isEmpty() && (!multiple || picked.isNotEmpty()) -> result.complete(prompt.dismiss())
+                        multiple -> result.complete(prompt.confirm(chosen.toTypedArray()))
+                        else -> result.complete(prompt.confirm(chosen.first()))
+                    }
                 }
             }
+            // 界面层注入处理器有先后顺序：刚进页面时可能还没注入，
+            // 此时直接 dismiss 就等于「点下拉框没反应」。这里最多等 2 秒。
+            fun attempt(retries: Int) {
+                val h = choiceHandler()
+                if (h != null) {
+                    h(data, respond)
+                    return
+                }
+                if (retries <= 0) {
+                    android.util.Log.d("ZexChoice", "choice prompt 无处理器，放弃")
+                    result.complete(prompt.dismiss())
+                    return
+                }
+                mainHandler.postDelayed({ attempt(retries - 1) }, 200)
+            }
+            attempt(10)
             return result
         }
     }
