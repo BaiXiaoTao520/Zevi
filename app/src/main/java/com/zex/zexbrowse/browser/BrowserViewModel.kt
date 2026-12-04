@@ -1870,12 +1870,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             openExtensionPopup(extension, tabSession)
     }
 
+    private fun eligibleActionExtension(id: String, tab: BrowserTab): WebExtension? =
+        actionExtensions[id]?.takeIf { !tab.incognito || it.metaData.allowedInPrivateBrowsing }
+
     private fun publishExtensionActions() {
         val tab = selected
         val overrides = sessionActions[tab?.session].orEmpty()
         _extensionActions.value = (defaultActions.keys + overrides.keys).mapNotNull { id ->
-            val extension = actionExtensions[id] ?: return@mapNotNull null
-            if (tab == null || (tab.incognito && !extension.metaData.allowedInPrivateBrowsing)) return@mapNotNull null
+            if (tab == null || eligibleActionExtension(id, tab) == null) return@mapNotNull null
             val default = defaultActions[id]
             val override = overrides[id]
             val action = when {
@@ -1963,8 +1965,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun clickExtensionAction(id: String) {
         publishExtensionActions()
         val tab = selected ?: return
-        val extension = actionExtensions[id] ?: return
-        if (tab.incognito && !extension.metaData.allowedInPrivateBrowsing) return
+        val extension = eligibleActionExtension(id, tab) ?: return
         // 兜底一：当前标签的会话可能因为进出扩展专属页而丢了动作委托，这里补挂一次
         attachSessionActionDelegate(extension, tab.session)
         // 兜底二：快照里没有这个 id 时（会话切换后可能没刷新到），直接用缓存的动作
@@ -1981,6 +1982,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 重新挂上委托，等 Gecko 回传一次动作状态后再点。
         runCatching { extension.setActionDelegate(actionDelegate(null)) }
         mainHandler.postDelayed({
+            val retryTab = selected ?: return@postDelayed
+            if (retryTab.id != tab.id || eligibleActionExtension(id, retryTab) == null) return@postDelayed
             publishExtensionActions()
             val retry = _extensionActions.value[id] ?: defaultActions[id]?.action
             android.util.Log.d("ZexExt", "retry id=$id action=${retry != null}")

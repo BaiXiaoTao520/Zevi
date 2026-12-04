@@ -50,7 +50,7 @@ android {
         applicationId = "com.zex.zexbrowse"
         minSdk = 30
         targetSdk = 37
-        versionCode = 117
+        versionCode = 118
         versionName = "14.0.7"
         ndk { abiFilters += "arm64-v8a" }
 
