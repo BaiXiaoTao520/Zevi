@@ -239,7 +239,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (session === previous) return@collect
                 previous?.let { runCatching { runtime.webExtensionController.setTabActive(it, false) } }
                 previous = session
-                publishExtensionActions()
                 if (session == null) return@collect
                 runCatching { runtime.webExtensionController.setTabActive(session, true) }
             }
@@ -496,7 +495,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         userAgentOverride(browserSettings)?.let(sessionSettings::userAgentOverride)
         val session = GeckoSession(sessionSettings.build())
         val id = UUID.randomUUID().toString()
-        actionExtensions.values.forEach { attachSessionActionDelegate(it, session) }
         val connectionSecurity = ConnectionSecurityState()
         var httpLoadInProgress = false
         var httpLoadFailed = false
@@ -917,10 +915,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     fun select(id: String) { _selectedId.value = id }
     private fun clearTabState(id: String) {
         _tabs.value.firstOrNull { it.id == id }?.let { tab ->
-            sessionActions.remove(tab.session)
-            actionExtensions.values.forEach { extension ->
-                runCatching { tab.session.webExtensionController.setActionDelegate(extension, null) }
-            }
         }
         clearPending(id)
         riskyNavigationGate.dismiss(id)
@@ -1528,15 +1522,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 应用要自己渲染按钮、自己调 [WebExtension.Action.click] 才算真的接上；
      * 不接的话日志里就是一句 `No listener for GeckoView:BrowserAction:Update`。
      */
-    private val _extensionActions = MutableStateFlow<Map<String, WebExtension.Action>>(emptyMap())
-    val extensionActions: StateFlow<Map<String, WebExtension.Action>> = _extensionActions
-
-    private data class CachedAction(val action: WebExtension.Action, val isPageAction: Boolean)
-
-    private val actionExtensions = mutableMapOf<String, WebExtension>()
-    private val defaultActions = mutableMapOf<String, CachedAction>()
-    private val sessionActions = mutableMapOf<GeckoSession, MutableMap<String, CachedAction>>()
-
     private fun documentPromptDelegate(
         fileHandler: () -> ((Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit)?,
         choiceHandler: () -> ((ChoicePromptData, (Set<Int>?) -> Unit) -> Unit)?
@@ -1650,7 +1635,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val session = GeckoSession(settings.build())
         // 专属页会话也挂上动作委托：否则 Gecko 推送 BrowserAction 更新时
         // 会因为找不到监听者反复打印 "No listener"
-        actionExtensions.values.forEach { attachSessionActionDelegate(it, session) }
         session.setPromptDelegate(documentPromptDelegate(
             { extensionPageFilePickerHandler.takeIf { _extensionPageSession.value === session } },
             { extensionPageChoicePromptHandler.takeIf { _extensionPageSession.value === session } }
@@ -1752,25 +1736,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         // 这里把活动会话切回当前标签，并重新挂上动作委托。
         selected?.let { tab ->
             runCatching { runtime.webExtensionController.setTabActive(tab.session, true) }
-            actionExtensions.values.forEach { attachSessionActionDelegate(it, tab.session) }
-            publishExtensionActions()
         }
     }
 
     internal enum class ExtensionNavigation { FOREGROUND_TAB, OPTIONS_PAGE }
     private val extensionNavigationEvents = Channel<ExtensionNavigation>(Channel.BUFFERED)
     internal val extensionNavigation = extensionNavigationEvents.receiveAsFlow()
-
-    private fun attachActionDelegates(extensions: List<WebExtension>) {
-        if (!viewModelScope.isActive) return
-        extensions.filterNot { it.id in builtInExtensionIds }
-            .forEach { extension ->
-                actionExtensions[extension.id] = extension
-                _tabs.value.forEach { attachSessionActionDelegate(extension, it.session) }
-                runCatching { extension.setActionDelegate(actionDelegate(null)) }
-                attachTabDelegate(extension)
-            }
-    }
 
     /**
      * 接住扩展的 tabs 接口。
@@ -1779,137 +1750,7 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 不注册这个委托时 Gecko 会直接抛 “tabs.create is not supported”，
      * 表现就是点了完全没反应。
      */
-    private fun attachTabDelegate(extension: WebExtension) {
-        runCatching {
-            extension.setTabDelegate(object : WebExtension.TabDelegate {
-                override fun onNewTab(
-                    source: WebExtension,
-                    createDetails: WebExtension.CreateTabDetails
-                ): GeckoResult<GeckoSession>? {
-                    val url = createDetails.url
-                    if (url?.isBlank() == true) return null
-                    // 扩展自己的页面（moz-extension://）走专属扩展页：
-                    // 放进普通标签会混进标签管理，也没有返回/刷新/强制退出这套控件
-                    if (url?.startsWith("moz-extension://", ignoreCase = true) == true) {
-                        val session = runCatching { createExtensionPageSession() }.getOrNull() ?: return null
-                        // GeckoView opens this session and loads the requested URL.
-                        if (createDetails.active != false) {
-                            showExtensionPage(session)
-                            extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
-                        } else {
-                            backgroundExtensionPages.add(session)
-                        }
-                        return GeckoResult.fromValue(session)
-                    }
-                    val incognito = selected?.incognito == true
-                    val (session, id) = createSession(incognito)
-                    // GeckoView opens the returned session and loads the URL, defaulting to about:blank.
-                    _tabs.value = _tabs.value + BrowserTab(id, session, incognito)
-                    if (createDetails.active != false) {
-                        _selectedId.value = id
-                        extensionNavigationEvents.trySend(ExtensionNavigation.FOREGROUND_TAB)
-                    }
-                    return GeckoResult.fromValue(session)
-                }
-
-                override fun onOpenOptionsPage(source: WebExtension) {
-                    val url = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
-                    if (openExtensionPage(url)) {
-                        extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
-                    }
-                }
-            })
-        }
-    }
-
-    private fun attachSessionActionDelegate(extension: WebExtension, session: GeckoSession) {
-        runCatching { session.webExtensionController.setActionDelegate(extension, actionDelegate(session)) }
-    }
-
-    private fun actionDelegate(tabSession: GeckoSession?) = object : WebExtension.ActionDelegate {
-        private fun update(extension: WebExtension, action: WebExtension.Action, isPageAction: Boolean) {
-            if (extension.id !in actionExtensions ||
-                (tabSession != null && _tabs.value.none { it.session === tabSession })
-            ) return
-            val actions = if (tabSession == null) defaultActions
-                else sessionActions.getOrPut(tabSession) { mutableMapOf() }
-            actions[extension.id] = CachedAction(action, isPageAction)
-            publishExtensionActions()
-        }
-
-        override fun onBrowserAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) =
-            update(extension, action, isPageAction = false)
-
-        override fun onPageAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) =
-            update(extension, action, isPageAction = true)
-
-        // No UI owns extension popups, so neither callback supplies a session.
-        override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? =
-            null
-
-        override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? =
-            null
-    }
-
-    private fun eligibleActionExtension(id: String, tab: BrowserTab): WebExtension? =
-        actionExtensions[id]?.takeIf { !tab.incognito || it.metaData.allowedInPrivateBrowsing }
-
-    private fun publishExtensionActions() {
-        val tab = selected
-        val overrides = sessionActions[tab?.session].orEmpty()
-        _extensionActions.value = (defaultActions.keys + overrides.keys).mapNotNull { id ->
-            if (tab == null || eligibleActionExtension(id, tab) == null) return@mapNotNull null
-            val default = defaultActions[id]
-            val override = overrides[id]
-            val action = when {
-                override == null -> default?.action
-                default?.isPageAction == override.isPageAction -> override.action.withDefault(default.action)
-                else -> override.action
-            }
-            action?.let { id to it }
-        }.toMap()
-    }
-
-    private fun removeExtensionActions(id: String) {
-        val extension = actionExtensions.remove(id) ?: return
-        runCatching { extension.setActionDelegate(null) }
-        _tabs.value.forEach { tab ->
-            runCatching { tab.session.webExtensionController.setActionDelegate(extension, null) }
-        }
-        defaultActions.remove(id)
-        sessionActions.values.forEach { it.remove(id) }
-    }
-
     /** 用户点了工具栏上的扩展按钮 */
-    fun clickExtensionAction(id: String) {
-        publishExtensionActions()
-        val tab = selected ?: return
-        val extension = eligibleActionExtension(id, tab) ?: return
-        // 兜底一：当前标签的会话可能因为进出扩展专属页而丢了动作委托，这里补挂一次
-        attachSessionActionDelegate(extension, tab.session)
-        // 兜底二：快照里没有这个 id 时（会话切换后可能没刷新到），直接用缓存的动作
-        val action = _extensionActions.value[id] ?: defaultActions[id]?.action
-        android.util.Log.d(
-            "ZexExt",
-            "click id=$id published=${_extensionActions.value.size} fallback=${_extensionActions.value[id] == null} action=${action != null}"
-        )
-        if (action != null) {
-            runCatching { action.takeIf { it.enabled != false }?.click() }
-            return
-        }
-        // 兜底三：快照和缓存都空，说明默认动作委托已经丢了（日志里 published=0、action=false）。
-        // 重新挂上委托，等 Gecko 回传一次动作状态后再点。
-        runCatching { extension.setActionDelegate(actionDelegate(null)) }
-        mainHandler.postDelayed({
-            val retryTab = selected ?: return@postDelayed
-            if (retryTab.id != tab.id || eligibleActionExtension(id, retryTab) == null) return@postDelayed
-            publishExtensionActions()
-            val retry = _extensionActions.value[id] ?: defaultActions[id]?.action
-            android.util.Log.d("ZexExt", "retry id=$id action=${retry != null}")
-            runCatching { retry?.takeIf { it.enabled != false }?.click() }
-        }, 250)
-    }
-
     /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
     var onExtensionInstallRequest: (String) -> Unit = {}
 
@@ -1985,25 +1826,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 默认关闭：扩展能看到页面内容，隐私标签页的意义就是不留痕迹，
      * 所以由用户在安装时自己决定，不替用户默认打开。
      */
-    fun setExtensionPrivateBrowsing(extension: WebExtension, allowed: Boolean, onResult: (Boolean) -> Unit) {
-        runCatching {
-            runtime.webExtensionController
-                .setAllowedInPrivateBrowsing(extension, allowed)
-                .accept({ updated ->
-                    if (updated != null && updated.id in actionExtensions) {
-                        actionExtensions[updated.id] = updated
-                        publishExtensionActions()
-                    }
-                    onResult(updated?.metaData?.allowedInPrivateBrowsing == allowed)
-                }, { onResult(false) })
-        }.onFailure { onResult(false) }
-    }
-
     fun uninstallExtension(extension: WebExtension, onResult: (Boolean) -> Unit) {
         runCatching {
             runtime.webExtensionController.uninstall(extension).accept({
                 removeExtensionActions(extension.id)
-                publishExtensionActions()
                 onResult(true)
             }, { onResult(false) })
         }.onFailure { onResult(false) }
@@ -2153,7 +1979,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         closeExtensionPage()
         backgroundExtensionPages.toList().forEach(::closeDedicatedExtensionSession)
-        actionExtensions.keys.toList().forEach(::removeExtensionActions)
         // 释放媒体资源（前台服务 / 音频焦点），避免应用退出后残留常驻通知或占着焦点
         mediaPlayback.release()
         // 先解开内存压力回调：它在 Application 上持有引用，
