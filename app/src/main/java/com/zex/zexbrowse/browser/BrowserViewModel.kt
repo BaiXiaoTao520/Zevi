@@ -1893,9 +1893,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         actionExtensions.values.forEach { attachSessionActionDelegate(it, popup) }
         popup.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onCloseRequest(session: GeckoSession) {
-                // 扩展在面板里点按钮时经常顺手 window.close()（例如篡改猴「检查更新」），
-                // 自动收起会让用户以为操作失败，还得重新打开一次。
-                // 关闭交给用户：点顶部横条或点面板外部。
+                // 扩展关掉自己的面板时必须同步收起：否则底部面板会留着一个
+                // 内容已失效的空壳，它盖在网页上，点击全被遮罩吃掉——
+                // 表现为网页怎么点都没反应
+                if (_extensionPopup.value === session) dismissExtensionPopup()
             }
         }
         // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
