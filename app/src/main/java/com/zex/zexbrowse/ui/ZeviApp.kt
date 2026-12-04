@@ -1138,6 +1138,22 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 本应用是否已被用户设为默认浏览器（用于决定是否展示设置项入口）
     var isDefaultBrowser by remember { mutableStateOf(isAppDefaultBrowser(context)) }
 
+    val useDarkTheme = when (settings.darkMode) {
+        "dark" -> true
+        "light" -> false
+        else -> androidx.compose.foundation.isSystemInDarkTheme()
+    }
+
+    val forceDarkBusy by browserViewModel.forceDarkApplying.collectAsState()
+    LaunchedEffect(useDarkTheme, settings.forceDarkWeb) {
+        browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
+    }
+    val showingSiteSettings = navStack.last() == Page.SITE_SETTINGS
+    LaunchedEffect(showingSiteSettings) {
+        // Reopening the settings page can retry a failed update without changing the saved switch.
+        if (showingSiteSettings) browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
+    }
+
     // 外部链接（默认浏览器 / 其它应用打开/分享链接）：新建普通标签打开
     // 以 incomingUrlSeq 为 key，保证即使目标 URL 与上次完全相同也能重新触发，不丢链接
     LaunchedEffect(incomingUrlSeq, incomingUrl) {
@@ -1381,14 +1397,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         }
     }
 
-    val useDarkTheme = when (settings.darkMode) {
-        "dark" -> true
-        "light" -> false
-        else -> androidx.compose.foundation.isSystemInDarkTheme()
-    }
-
-    LaunchedEffect(useDarkTheme, settings.forceDarkWeb, settings.userAgentMode, settings.customUserAgent, settings.simplifiedUserAgent) {
-        browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
+    LaunchedEffect(settings.userAgentMode, settings.customUserAgent, settings.simplifiedUserAgent) {
         browserViewModel.applyCurrentUserAgentToSelected()
     }
     // HTTPS-Only：开关或生效范围变化时同步到 Gecko 运行时
@@ -1477,6 +1486,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
+                                forceDarkBusy = forceDarkBusy,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1563,6 +1573,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
+                                forceDarkBusy = forceDarkBusy,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1692,6 +1703,7 @@ private fun PageContent(
     searchHistory: List<String>,
     settingsStore: SettingsStore,
     browserViewModel: BrowserViewModel,
+    forceDarkBusy: Boolean,
     scope: kotlinx.coroutines.CoroutineScope,
     context: Context,
     isDefaultBrowser: Boolean,
@@ -1831,6 +1843,7 @@ private fun PageContent(
         Page.SITE_SETTINGS -> WebSiteSettingsScreen(
             settings = settings,
             setForceDarkWeb = { scope.launch { settingsStore.forceDarkWeb(it) } },
+            forceDarkBusy = forceDarkBusy,
             onSearchEngine = { navigate(Page.SEARCH_ENGINE) },
             onUserAgent = { navigate(Page.USER_AGENT) },
             onBack = goBack
@@ -7250,6 +7263,7 @@ private fun downloadDirectoryLabel(context: Context, settings: BrowserSettings):
 private fun WebSiteSettingsScreen(
     settings: BrowserSettings,
     setForceDarkWeb: (Boolean) -> Unit,
+    forceDarkBusy: Boolean = false,
     onSearchEngine: () -> Unit,
     onUserAgent: () -> Unit,
     onBack: () -> Unit
@@ -7257,7 +7271,7 @@ private fun WebSiteSettingsScreen(
     val context = LocalContext.current
     SelectionScreen(stringResource(R.string.s207), onBack) {
         item { SectionHeader(stringResource(R.string.web_render_section)) }
-        item { SwitchRow(stringResource(R.string.s206), stringResource(R.string.s348), settings.forceDarkWeb, setForceDarkWeb, leading = Icons.Rounded.DarkMode) }
+        item { SwitchRow(stringResource(R.string.s206), stringResource(R.string.s348), settings.forceDarkWeb, setForceDarkWeb, leading = Icons.Rounded.DarkMode, busy = forceDarkBusy) }
         item { SectionHeader(stringResource(R.string.s349)) }
         item { SettingsNavCard(stringResource(R.string.s213), searchEngineLabel(context, settings), Icons.Rounded.ManageSearch, onSearchEngine, colorIndex = 2) }
         item { SettingsNavCard(stringResource(R.string.s219), userAgentLabel(context, settings), Icons.Default.Computer, onUserAgent, colorIndex = 3) }
@@ -9024,7 +9038,7 @@ private fun SettingsNavCard(
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, leading: androidx.compose.ui.graphics.vector.ImageVector? = null) {
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, leading: androidx.compose.ui.graphics.vector.ImageVector? = null, busy: Boolean = false) {
     // 卡片式开关行：与设置页入口卡片保持一致的圆角与留白，
     // 不再用裸 ListItem（在卡片页面里显得扁平且分隔不清）
     val (iconBg, iconFg) = cardIconColors(LocalVibrantTheme.current, title.hashCode())
@@ -9059,7 +9073,12 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheck
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Switch(checked = checked, onCheckedChange = onCheckedChange)
+            if (busy) {
+                // 扩展启用/停用是异步的：原地转圈，避免用户以为没点上
+                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+            } else {
+                Switch(checked = checked, onCheckedChange = onCheckedChange)
+            }
         }
     }
 }
