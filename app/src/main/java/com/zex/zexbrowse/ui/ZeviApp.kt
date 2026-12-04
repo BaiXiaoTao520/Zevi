@@ -2474,7 +2474,7 @@ private fun HomeScreen(settings: BrowserSettings, searchHistory: List<String>, o
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 @Composable
-private fun DocumentPromptHost(viewModel: BrowserViewModel, extensionPage: Boolean = false) {
+private fun DocumentPromptHost(viewModel: BrowserViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var filePickerCallback by remember { mutableStateOf<((Array<Uri>?) -> Unit)?>(null) }
@@ -2515,7 +2515,7 @@ private fun DocumentPromptHost(viewModel: BrowserViewModel, extensionPage: Boole
             }
         }
     }
-    DisposableEffect(viewModel, extensionPage) {
+    DisposableEffect(viewModel) {
         val fileHandler: (Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit =
             { mimeTypes, multiple, callback ->
                 if (filePickerCallback != null) {
@@ -2530,21 +2530,11 @@ private fun DocumentPromptHost(viewModel: BrowserViewModel, extensionPage: Boole
             finishChoice(null)
             choicePrompt = data to callback
         }
-        if (extensionPage) {
-            viewModel.extensionPageFilePickerHandler = fileHandler
-            viewModel.extensionPageChoicePromptHandler = choiceHandler
-        } else {
-            viewModel.filePickerHandler = fileHandler
-            viewModel.choicePromptHandler = choiceHandler
-        }
+        viewModel.filePickerHandler = fileHandler
+        viewModel.choicePromptHandler = choiceHandler
         onDispose {
-            if (extensionPage) {
-                if (viewModel.extensionPageFilePickerHandler === fileHandler) viewModel.extensionPageFilePickerHandler = null
-                if (viewModel.extensionPageChoicePromptHandler === choiceHandler) viewModel.extensionPageChoicePromptHandler = null
-            } else {
-                if (viewModel.filePickerHandler === fileHandler) viewModel.filePickerHandler = null
-                if (viewModel.choicePromptHandler === choiceHandler) viewModel.choicePromptHandler = null
-            }
+            if (viewModel.filePickerHandler === fileHandler) viewModel.filePickerHandler = null
+            if (viewModel.choicePromptHandler === choiceHandler) viewModel.choicePromptHandler = null
             finishFile(null)
             finishChoice(null)
         }
