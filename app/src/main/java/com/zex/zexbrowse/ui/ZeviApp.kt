@@ -1051,7 +1051,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val settings = storedSettings ?: return
     val scope = rememberCoroutineScope()
     val browserViewModel: BrowserViewModel = viewModel()
-    val extensionPopup by browserViewModel.extensionPopup.collectAsState()
     browserViewModel.securityMode = settings.securityMode
     browserViewModel.syncSettings(settings)
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
@@ -1116,16 +1115,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         } else {
             navForward = true
             navStack = withoutTabs + Page.BROWSER
-        }
-    }
-    LaunchedEffect(browserViewModel) {
-        browserViewModel.extensionNavigation.collect { event ->
-            when {
-                event == BrowserViewModel.ExtensionNavigation.FOREGROUND_TAB &&
-                    ownsExtensionPage() -> openBrowser()
-                event == BrowserViewModel.ExtensionNavigation.OPTIONS_PAGE &&
-                    navStack.last() != Page.EXTENSION_PAGE -> navigate(Page.EXTENSION_PAGE)
-            }
         }
     }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
@@ -1465,45 +1454,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     }
 
     MaterialExpressiveTheme(colorScheme = colorScheme) {
-        // 扩展自己的面板：用底部面板承载，高度自适应并尽量铺满，
-        // 顶部留出拖动手柄的位置，避免误触把面板拖掉
-        val session = extensionPopup
-        if (session != null) key(session) {
-            val popupSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-            val popupScope = rememberCoroutineScope()
-            val closePopup: () -> Unit = {
-                popupScope.launch {
-                    runCatching { popupSheetState.hide() }
-                    browserViewModel.dismissExtensionPopup(session)
-                }
-            }
-            ModalBottomSheet(
-                onDismissRequest = { browserViewModel.dismissExtensionPopup(session) },
-                sheetState = popupSheetState,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-                // 容器色跟随主题：扩展页面本身可能是白底，顶部留白会显得刺眼
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                // 关闭手势只留给顶部手柄：不禁用的话，扩展页面里上下滑动
-                // 会被底部面板的嵌套滚动接管，表现为「页面滑不动、面板跟着缩」
-                sheetGesturesEnabled = false,
-                dragHandle = {
-                    // 手柄本身仍可点按收起，保留一个不依赖滑动的出口
-                    Box(
-                        Modifier.fillMaxWidth().height(28.dp).clickable(onClick = closePopup),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        BottomSheetDefaults.DragHandle()
-                    }
-                }
-            ) {
-                AndroidView(
-                    factory = { GeckoView(it).apply { setSession(session) } },
-                    modifier = Modifier.fillMaxWidth().fillMaxHeight(0.9f),
-                    onRelease = { it.releaseSession() }
-                )
-            }
-        }
-
         CompositionLocalProvider(LocalVibrantTheme provides isVibrantTheme(settings.colorTheme)) {
         Surface {
             Box(Modifier.fillMaxSize()) {
@@ -1856,24 +1806,9 @@ private fun PageContent(
         Page.EXTENSIONS -> ExtensionsScreen(
             viewModel = browserViewModel,
             onOpenBrowser = openBrowser,
-            onExtensionDetail = { id ->
-                onExtensionDetailIdChange(id)
-                navigate(Page.EXTENSION_DETAIL)
-            },
             onBack = goBack
         )
-        Page.EXTENSION_PAGE -> ExtensionPageScreen(
-            viewModel = browserViewModel,
-            ownsNavigationEntry = ownsExtensionPage,
-            onHome = resetToHome,
-            onBack = goBack
-        )
-        Page.EXTENSION_DETAIL -> ExtensionDetailScreen(
-            viewModel = browserViewModel,
-            extensionId = extensionDetailId,
-            onOpenExtensionPage = { navigate(Page.EXTENSION_PAGE) },
-            onBack = goBack
-        )
+        Page.EXTENSION_DETAIL, Page.EXTENSION_PAGE -> { /* 已停用的扩展页面 */ }
         Page.SETTINGS -> SettingsScreen(
             settings = settings,
             isDefaultBrowser = isDefaultBrowser,
@@ -1893,6 +1828,7 @@ private fun PageContent(
             onSecurity = { navigate(Page.SECURITY) },
             onAdBlock = { navigate(Page.ADBLOCK) },
             onNotification = { navigate(Page.NOTIFICATION) },
+            onExtensions = { navigate(Page.EXTENSIONS) },
             onAdvancedSettings = { navigate(Page.ADVANCED_SETTINGS) },
             onNetworkDiagnostics = { navigate(Page.NETWORK_DIAGNOSTICS) },
             onAbout = { navigate(Page.ABOUT) },
@@ -2203,13 +2139,6 @@ private fun HomeMenuSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            HomeMenuRow(
-                icon = Icons.Rounded.Extension,
-                title = stringResource(R.string.home_menu_extensions),
-                subtitle = stringResource(R.string.home_menu_extensions_desc),
-                badge = "Beta",
-                onClick = { run(onExtensions) }
-            )
             HomeMenuRow(
                 icon = Icons.Default.Tab,
                 title = stringResource(R.string.home_menu_tabs),
@@ -3051,7 +2980,6 @@ private fun ExtensionDetailScreen(
 private fun ExtensionsScreen(
     viewModel: BrowserViewModel,
     onOpenBrowser: () -> Unit,
-    onExtensionDetail: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -3282,7 +3210,6 @@ private fun ExtensionsScreen(
                         iconUrl = recommendedExtensions
                             .firstOrNull { it.extensionId == ext.id }
                             ?.let { catalog -> icons[catalog.slug] },
-                        onOpen = { onExtensionDetail(ext.id) },
                         onToggle = { want ->
                             viewModel.setExtensionEnabled(ext, want) { updated ->
                                 if (updated != null) {
@@ -3521,7 +3448,6 @@ private fun InstalledExtensionRow(
     version: String,
     enabled: Boolean,
     iconUrl: String?,
-    onOpen: () -> Unit,
     onToggle: (Boolean) -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -3559,13 +3485,8 @@ private fun InstalledExtensionRow(
                 }
             }
             Spacer(Modifier.width(12.dp))
-            // 点名称区域打开扩展自己的面板：扩展按钮不再占用工具箱，
-            // 入口收敛到管理页，装再多也不会把工具箱挤爆
             Column(
-                Modifier.weight(1f)
-                    .clip(MaterialTheme.shapes.small)
-                    .clickable(onClick = onOpen)
-                    .padding(vertical = 2.dp)
+                Modifier.weight(1f).padding(vertical = 2.dp)
             ) {
                 Text(
                     name,
@@ -5528,9 +5449,6 @@ private fun BrowserToolboxSheet(
                 ToolboxCard(stringResource(R.string.s117), Icons.Default.Download, Modifier.weight(1f)) { run(onDownloads) }
                 ToolboxCard(stringResource(R.string.s118), Icons.Default.Settings, Modifier.weight(1f)) { run(onSettings) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxCard(stringResource(R.string.home_menu_extensions), Icons.Rounded.Extension, Modifier.weight(1f)) { run(onExtensions) }
-            }
         }
     }
 }
@@ -5714,7 +5632,6 @@ private fun BrowserScreen(
     // 工具箱面板：原底部工具栏的全部入口都收在这里
     var showToolbox by remember { mutableStateOf(false) }
     // 工具箱里的「扩展管理」：先收起工具箱，再单独弹出已安装扩展列表
-    var showExtensionSheet by remember { mutableStateOf(false) }
     // 扩展按钮只出现在扩展管理页，工具箱保持固定几格，避免装多了把面板挤爆
     val riskySiteWarnings by viewModel.riskySiteWarnings.collectAsState()
     val context = LocalContext.current
@@ -6100,7 +6017,7 @@ private fun BrowserScreen(
             onToggleDesktop = viewModel::toggleDesktopUserAgent,
             onToggleBookmark = toggleBookmark,
             onDownloads = onDownloads,
-            onExtensions = { showExtensionSheet = true },
+            onExtensions = {},
             onSettings = onSettings,
             onDismiss = { showToolbox = false }
         )
@@ -6134,24 +6051,6 @@ private fun BrowserScreen(
         )
     }
 
-    if (showExtensionSheet) {
-        ExtensionQuickSheet(
-            viewModel = viewModel,
-            onOpenPopup = { id ->
-                showExtensionSheet = false
-                viewModel.clickExtensionAction(id)
-            },
-            onDetail = { id ->
-                showExtensionSheet = false
-                onExtensionDetail(id)
-            },
-            onManageAll = {
-                showExtensionSheet = false
-                onExtensions()
-            },
-            onDismiss = { showExtensionSheet = false }
-        )
-    }
     linkMenu?.let { request ->
         key(request) {
             LinkMenuSheet(
@@ -7118,6 +7017,7 @@ private fun SettingsScreen(
     onSecurity: () -> Unit,
     onAdBlock: () -> Unit,
     onNotification: () -> Unit,
+    onExtensions: () -> Unit,
     onAdvancedSettings: () -> Unit,
     onNetworkDiagnostics: () -> Unit,
     onAbout: () -> Unit,
@@ -7199,11 +7099,13 @@ private fun SettingsScreen(
     val entryAdBlock = stringResource(R.string.ad_block_title)
     val entryNotification = stringResource(R.string.notification_title)
     val entryNotificationSub = stringResource(R.string.notification_sub)
+    val entryExtensions = stringResource(R.string.home_menu_extensions)
+    val entryExtensionsSub = stringResource(R.string.home_menu_extensions_desc)
     val entryAdvanced = stringResource(R.string.debug_section_advanced)
     val entryAdvancedSub = stringResource(R.string.advanced_sub)
     // 调试入口只在内存解锁后才追加到列表末尾；未解锁时完全不出现
     val debugUnlocked = DebugUnlock.unlocked
-    val entries = remember(isDefaultBrowser, settings.cookiesEnabled, settings.clearOnExit, debugUnlocked, entryGeneral, entryLanguage, entryLanguageSub, entrySite, entryWebsiteSub, entryWebPerm, entryWebPermSub, entrySecurity, entryHistory, entryHistorySub, entryBookmarks, entryBookmarksSub, entryDefaultBrowser, entryDefaultBrowserSub, entryNetDiag, entryNetDiagSub, entryAbout, entryAboutSub, entryContact, entryContactSub, entryGeneralSub, entryPrivacy, entryAdBlock, settings.adBlockEnabled, entryNotification, entryNotificationSub, entryAdvanced, entryAdvancedSub) {
+    val entries = remember(isDefaultBrowser, settings.cookiesEnabled, settings.clearOnExit, debugUnlocked, entryGeneral, entryLanguage, entryLanguageSub, entrySite, entryWebsiteSub, entryWebPerm, entryWebPermSub, entrySecurity, entryHistory, entryHistorySub, entryBookmarks, entryBookmarksSub, entryDefaultBrowser, entryDefaultBrowserSub, entryNetDiag, entryNetDiagSub, entryAbout, entryAboutSub, entryContact, entryContactSub, entryGeneralSub, entryPrivacy, entryAdBlock, settings.adBlockEnabled, entryNotification, entryNotificationSub, entryExtensions, entryExtensionsSub, entryAdvanced, entryAdvancedSub) {
         listOfNotNull(
             SettingsEntryItem(entryGeneral, entryGeneralSub, Icons.Rounded.Tune, onGeneralSettings),
             SettingsEntryItem(entryLanguage, entryLanguageSub, Icons.Rounded.Public, onLanguage),
@@ -7213,6 +7115,7 @@ private fun SettingsScreen(
             SettingsEntryItem(entrySecurity, securityModeSubtitle(context, settings), Icons.Rounded.GppGood, onSecurity),
             SettingsEntryItem(entryAdBlock, adBlockSubtitle(context, settings), Icons.Rounded.Block, onAdBlock),
             SettingsEntryItem(entryNotification, entryNotificationSub, Icons.Rounded.Notifications, onNotification),
+            SettingsEntryItem(entryExtensions, entryExtensionsSub, Icons.Rounded.Extension, onExtensions),
             SettingsEntryItem(entryHistory, entryHistorySub, Icons.Default.History, onHistory),
             SettingsEntryItem(entryBookmarks, entryBookmarksSub, Icons.Rounded.Bookmarks, onBookmarks),
             SettingsEntryItem(entryDefaultBrowser, entryDefaultBrowserSub, Icons.Rounded.Public, onSetDefaultBrowser, accent = true),

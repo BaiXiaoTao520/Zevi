@@ -239,7 +239,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 if (session === previous) return@collect
                 previous?.let { runCatching { runtime.webExtensionController.setTabActive(it, false) } }
                 previous = session
-                dismissExtensionPopup()
                 publishExtensionActions()
                 if (session == null) return@collect
                 runCatching { runtime.webExtensionController.setTabActive(session, true) }
@@ -1522,8 +1521,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             runtime.webExtensionController.list().accept({ list ->
                 // 内置扩展一律不暴露：强制暗色、广告隐藏、假冒站点拦截都是应用自己的功能，
                 // 出现在扩展列表里会让用户以为是可以自行卸载的第三方扩展。
-                // 除了按 id 精确匹配，再按 zex- 前缀兜一层，以后新增内置扩展不会被漏掉。
-                val extensions = list?.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") }
+                // 只按内置 ID 排除，避免隐藏同样使用 zex- 前缀的第三方扩展。
+                val extensions = list?.filterNot { it.id in builtInExtensionIds }
                 if (extensions != null) {
                     val installedIds = extensions.mapTo(HashSet()) { it.id }
                     (actionExtensions.keys - installedIds).forEach(::removeExtensionActions)
@@ -1767,16 +1766,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    private val _extensionPopup = MutableStateFlow<GeckoSession?>(null)
-    val extensionPopup = _extensionPopup.asStateFlow()
-    private var popupExtensionId: String? = null
     internal enum class ExtensionNavigation { FOREGROUND_TAB, OPTIONS_PAGE }
     private val extensionNavigationEvents = Channel<ExtensionNavigation>(Channel.BUFFERED)
     internal val extensionNavigation = extensionNavigationEvents.receiveAsFlow()
 
     private fun attachActionDelegates(extensions: List<WebExtension>) {
         if (!viewModelScope.isActive) return
-        extensions.filterNot { it.id in builtInExtensionIds || it.id.startsWith("zex-") }
+        extensions.filterNot { it.id in builtInExtensionIds }
             .forEach { extension ->
                 actionExtensions[extension.id] = extension
                 _tabs.value.forEach { attachSessionActionDelegate(extension, it.session) }
@@ -1808,7 +1804,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         // GeckoView opens this session and loads the requested URL.
                         if (createDetails.active != false) {
                             showExtensionPage(session)
-                            dismissExtensionPopup()
                             extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
                         } else {
                             backgroundExtensionPages.add(session)
@@ -1829,7 +1824,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 override fun onOpenOptionsPage(source: WebExtension) {
                     val url = source.metaData.optionsPageUrl?.takeIf { it.isNotBlank() } ?: return
                     if (openExtensionPage(url)) {
-                        dismissExtensionPopup()
                         extensionNavigationEvents.trySend(ExtensionNavigation.OPTIONS_PAGE)
                     }
                 }
@@ -1858,16 +1852,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         override fun onPageAction(extension: WebExtension, session: GeckoSession?, action: WebExtension.Action) =
             update(extension, action, isPageAction = true)
 
-        override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? {
-            if (popupExtensionId == extension.id) {
-                dismissExtensionPopup()
-                return null
-            }
-            return openExtensionPopup(extension, tabSession)
-        }
+        // No UI owns extension popups, so neither callback supplies a session.
+        override fun onTogglePopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? =
+            null
 
         override fun onOpenPopup(extension: WebExtension, action: WebExtension.Action): GeckoResult<GeckoSession>? =
-            openExtensionPopup(extension, tabSession)
+            null
     }
 
     private fun eligibleActionExtension(id: String, tab: BrowserTab): WebExtension? =
@@ -1897,68 +1887,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         defaultActions.remove(id)
         sessionActions.values.forEach { it.remove(id) }
-        if (popupExtensionId == id) dismissExtensionPopup()
-    }
-
-    private fun openExtensionPopup(extension: WebExtension, source: GeckoSession?): GeckoResult<GeckoSession>? {
-        val installed = actionExtensions[extension.id] ?: return null
-        val tab = selected ?: return null
-        // 不校验 source：用过扩展专属页/上一个弹窗之后，Gecko 回报的来源会话
-        // 可能是那个已关闭的会话，据此拒绝会让面板此后再也打不开
-        if (tab.incognito && !installed.metaData.allowedInPrivateBrowsing) return null
-        dismissExtensionPopup()
-        val settings = GeckoSessionSettings.Builder().usePrivateMode(tab.incognito)
-        if (tab.incognito) settings.contextId(incognitoContextId)
-        val popup = GeckoSession(settings.build())
-        // 弹窗会话同样挂上动作委托，避免 No listener 噪音
-        actionExtensions.values.forEach { attachSessionActionDelegate(it, popup) }
-        popup.contentDelegate = object : GeckoSession.ContentDelegate {
-            override fun onCloseRequest(session: GeckoSession) {
-                // 延迟 300ms 再收起：扩展常见的做法是「关掉旧面板再打开新面板」，
-                // 立刻收起会让面板闪一下；这段时间内若已换了新面板就不再处理。
-                // 超时后仍无新面板则收起，避免留下内容失效的空壳盖住网页。
-                mainHandler.postDelayed({
-                    if (_extensionPopup.value === session) dismissExtensionPopup()
-                }, 300)
-            }
-        }
-        // 扩展面板里的链接大多是 target=_blank / window.open（篡改猴的「寻找新脚本」就是），
-        // 不接 onNewSession 时 Gecko 会直接丢弃这次导航，表现就是点了完全没反应。
-        popup.navigationDelegate = object : GeckoSession.NavigationDelegate {
-            override fun onNewSession(
-                session: GeckoSession,
-                uri: String
-            ): GeckoResult<GeckoSession>? {
-                // 延后一轮主线程再改地址，避免和 Gecko 自身的导航流程打架
-                mainHandler.post { runCatching { session.loadUri(uri) } }
-                return null
-            }
-
-            override fun onLoadRequest(
-                session: GeckoSession,
-                request: GeckoSession.NavigationDelegate.LoadRequest
-            ): GeckoResult<AllowOrDeny>? {
-                // 与专属扩展页一致：mailto / tel / intent 交给系统应用
-                val uri = request.uri
-                if (uri.isExternalAppUri()) {
-                    if (request.hasUserGesture || request.isDirectNavigation) requestExternalApp(uri)
-                    return GeckoResult.fromValue(AllowOrDeny.DENY)
-                }
-                return null
-            }
-        }
-        popup.open(runtime)
-        popupExtensionId = extension.id
-        _extensionPopup.value = popup
-        return GeckoResult.fromValue(popup)
-    }
-
-    fun dismissExtensionPopup(expectedSession: GeckoSession? = _extensionPopup.value) {
-        val popup = _extensionPopup.value
-        if (popup !== expectedSession) return
-        _extensionPopup.value = null
-        popupExtensionId = null
-        popup?.close()
     }
 
     /** 用户点了工具栏上的扩展按钮 */
@@ -2237,7 +2165,6 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
     override fun onCleared() {
         closeExtensionPage()
         backgroundExtensionPages.toList().forEach(::closeDedicatedExtensionSession)
-        dismissExtensionPopup()
         actionExtensions.keys.toList().forEach(::removeExtensionActions)
         // 释放媒体资源（前台服务 / 音频焦点），避免应用退出后残留常驻通知或占着焦点
         mediaPlayback.release()
