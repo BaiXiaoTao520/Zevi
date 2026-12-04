@@ -2204,13 +2204,6 @@ private fun HomeMenuSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             HomeMenuRow(
-                icon = Icons.Rounded.Extension,
-                title = stringResource(R.string.home_menu_extensions),
-                subtitle = stringResource(R.string.home_menu_extensions_desc),
-                badge = "Beta",
-                onClick = { run(onExtensions) }
-            )
-            HomeMenuRow(
                 icon = Icons.Default.Tab,
                 title = stringResource(R.string.home_menu_tabs),
                 badge = tabCount.takeIf { it > 0 }?.toString(),
@@ -5527,9 +5520,6 @@ private fun BrowserToolboxSheet(
                 ) { run(onToggleBookmark) }
                 ToolboxCard(stringResource(R.string.s117), Icons.Default.Download, Modifier.weight(1f)) { run(onDownloads) }
                 ToolboxCard(stringResource(R.string.s118), Icons.Default.Settings, Modifier.weight(1f)) { run(onSettings) }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                ToolboxCard(stringResource(R.string.home_menu_extensions), Icons.Rounded.Extension, Modifier.weight(1f)) { run(onExtensions) }
             }
         }
     }
