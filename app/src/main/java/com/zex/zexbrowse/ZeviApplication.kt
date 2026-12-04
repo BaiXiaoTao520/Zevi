@@ -66,7 +66,7 @@ class ZeviApplication : Application() {
     fun ensureDarkExtension() {
         runCatching {
             runtime.webExtensionController
-                .ensureBuiltIn("resource://android/assets/web_extensions/zex_dark/", "zex-dark@zexbrowse")
+                .ensureBuiltIn("resource://android/assets/web_extensions/darkreader/", "addon@darkreader.org")
                 .accept({ extension: WebExtension? ->
                     darkExtension = extension
                     // 扩展注册完成后，按最近一次请求的状态应用启用/停用；
