@@ -452,6 +452,7 @@
     <string name="s396">已复制下载链接</string>
     <string name="s397">复制下载链接</string>
     <string name="s401">版本 %1$s（%2$s）</string>
+    <string name="about_darkreader_notice">本应用内置 Dark Reader 扩展（版本 4.9.136，作者 Dark Reader Ltd），其源码与许可遵循 Mozilla Public License 2.0 (MPL-2.0)，项目主页 https://github.com/darkreader/darkreader 。该扩展的原始版权归其作者所有。</string>
     <string name="s402">本项目采用 Mozilla Public License 2.0 (MPL-2.0) 开源。GeckoView 及其相关组件遵循 Mozilla 的相应开源许可。Jetpack Compose、Material 3 和 AndroidX 库遵循各自许可证。</string>
     <string name="s403">GitHub 仓库</string>
     <string name="about_github_sub">前往访问</string>
