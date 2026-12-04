@@ -1973,7 +1973,19 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             "ZexExt",
             "click id=$id published=${_extensionActions.value.size} fallback=${_extensionActions.value[id] == null} action=${action != null}"
         )
-        runCatching { action?.takeIf { it.enabled != false }?.click() }
+        if (action != null) {
+            runCatching { action.takeIf { it.enabled != false }?.click() }
+            return
+        }
+        // 兜底三：快照和缓存都空，说明默认动作委托已经丢了（日志里 published=0、action=false）。
+        // 重新挂上委托，等 Gecko 回传一次动作状态后再点。
+        runCatching { extension.setActionDelegate(actionDelegate(null)) }
+        mainHandler.postDelayed({
+            publishExtensionActions()
+            val retry = _extensionActions.value[id] ?: defaultActions[id]?.action
+            android.util.Log.d("ZexExt", "retry id=$id action=${retry != null}")
+            runCatching { retry?.takeIf { it.enabled != false }?.click() }
+        }, 250)
     }
 
     /** 界面层注入：网页里点了扩展安装（如 addons.mozilla.org 的「添加到 Firefox」）时回调 */
