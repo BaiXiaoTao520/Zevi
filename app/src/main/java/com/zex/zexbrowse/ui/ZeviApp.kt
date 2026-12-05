@@ -1767,6 +1767,7 @@ private fun PageContent(
             viewModel = browserViewModel,
             settings = settings,
             settingsStore = settingsStore,
+            darkTheme = useDarkTheme,
             onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
@@ -4209,6 +4210,7 @@ private fun BrowserToolboxSheet(
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     darkReaderEnabled: Boolean,
+    darkTheme: Boolean,
     onDarkReaderSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -4272,7 +4274,7 @@ private fun BrowserToolboxSheet(
                     Icons.Rounded.DarkMode,
                     Modifier.weight(1f),
                     enabled = darkReaderEnabled,
-                    iconRes = if (isSystemInDarkTheme()) {
+                    iconRes = if (darkTheme) {
                         R.drawable.darkreader_icon_dark
                     } else {
                         R.drawable.darkreader_icon_light
@@ -4423,6 +4425,7 @@ private fun BrowserScreen(
     viewModel: BrowserViewModel,
     settings: BrowserSettings,
     settingsStore: SettingsStore,
+    darkTheme: Boolean = false,
     onTabs: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
@@ -4805,6 +4808,7 @@ private fun BrowserScreen(
             onDownloads = onDownloads,
             onSettings = onSettings,
             darkReaderEnabled = settings.forceDarkWeb,
+            darkTheme = darkTheme,
             onDarkReaderSettings = {
                 val url = runCatching {
                     (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
@@ -4815,7 +4819,7 @@ private fun BrowserScreen(
                 } else {
                     Toast.makeText(
                         context,
-                        context.getString(R.string.toolbox_darkreader_unavailable),
+                        context.getString(R.string.toolbox_darkreader_no_page),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -7317,20 +7321,12 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    modifier = Modifier.size(36.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        // 用 Dark Reader 自己的图标，用户一眼能认出是这个扩展在起作用
-                        Image(
-                            painter = painterResource(R.drawable.darkreader_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
+                // 直接用扩展图标本身，不加底色方块
+                Image(
+                    painter = painterResource(R.drawable.darkreader_icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp)
+                )
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
