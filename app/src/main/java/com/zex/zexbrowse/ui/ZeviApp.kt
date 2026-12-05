@@ -1146,7 +1146,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         else -> androidx.compose.foundation.isSystemInDarkTheme()
     }
 
-    val forceDarkBusy by browserViewModel.forceDarkApplying.collectAsState()
     LaunchedEffect(useDarkTheme, settings.forceDarkWeb) {
         browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
     }
@@ -1488,8 +1487,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
-                                forceDarkBusy = forceDarkBusy,
-                                scope = scope,
+                                                    scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
                                 requestDefaultBrowser = requestDefaultBrowser,
@@ -1575,7 +1573,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
-                                forceDarkBusy = forceDarkBusy,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1705,7 +1702,6 @@ private fun PageContent(
     searchHistory: List<String>,
     settingsStore: SettingsStore,
     browserViewModel: BrowserViewModel,
-    forceDarkBusy: Boolean,
     scope: kotlinx.coroutines.CoroutineScope,
     context: Context,
     isDefaultBrowser: Boolean,
@@ -1850,7 +1846,6 @@ private fun PageContent(
         Page.SITE_SETTINGS -> WebSiteSettingsScreen(
             settings = settings,
             setForceDarkWeb = { scope.launch { settingsStore.forceDarkWeb(it) } },
-            forceDarkBusy = forceDarkBusy,
             onSearchEngine = { navigate(Page.SEARCH_ENGINE) },
             onUserAgent = { navigate(Page.USER_AGENT) },
             onBack = goBack
@@ -7451,7 +7446,6 @@ private fun downloadDirectoryLabel(context: Context, settings: BrowserSettings):
 private fun WebSiteSettingsScreen(
     settings: BrowserSettings,
     setForceDarkWeb: (Boolean) -> Unit,
-    forceDarkBusy: Boolean = false,
     onSearchEngine: () -> Unit,
     onUserAgent: () -> Unit,
     onBack: () -> Unit
@@ -7476,7 +7470,6 @@ private fun WebSiteSettingsScreen(
                     if (want && !settings.forceDarkWeb) showDarkConfirm = true else setForceDarkWeb(want)
                 },
                 leading = Icons.Rounded.DarkMode,
-                busy = forceDarkBusy
             )
         }
         item { SectionHeader(stringResource(R.string.s349)) }
@@ -9245,7 +9238,7 @@ private fun SettingsNavCard(
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, leading: androidx.compose.ui.graphics.vector.ImageVector? = null, busy: Boolean = false) {
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, leading: androidx.compose.ui.graphics.vector.ImageVector? = null) {
     // 卡片式开关行：与设置页入口卡片保持一致的圆角与留白，
     // 不再用裸 ListItem（在卡片页面里显得扁平且分隔不清）
     val (iconBg, iconFg) = cardIconColors(LocalVibrantTheme.current, title.hashCode())
@@ -9280,12 +9273,7 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheck
                 )
             }
             Spacer(Modifier.width(8.dp))
-            if (busy) {
-                // 扩展启用/停用是异步的：原地转圈，避免用户以为没点上
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                Switch(checked = checked, onCheckedChange = onCheckedChange)
-            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }
