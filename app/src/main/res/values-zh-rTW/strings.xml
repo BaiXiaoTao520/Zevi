@@ -457,6 +457,8 @@
     <string name="dark_confirm_body">強制深色模式由本應用內建的 Dark Reader 擴充套件提供（版本 4.9.136，作者 Dark Reader Ltd，遵循 MPL-2.0 授權）。開啟後它會為原本沒有深色主題的網頁即時生成配色。\n\n需要注意：少數網站可能因為自身樣式或腳本，出現配色異常、圖片偏暗、元素錯位等情況，這類問題源於網頁本身，我們無法完全避免；遇到時可關閉本開關，或重新整理頁面再試。</string>
     <string name="dark_confirm_cancel">暫不開啟</string>
     <string name="dark_confirm_enable">開啟</string>
+    <string name="toolbox_darkreader">深色模式設定</string>
+    <string name="toolbox_darkreader_unavailable">強制深色模式尚未開啟，請先在設定中啟用</string>
     <string name="s402">本專案採用 Mozilla Public License 2.0 (MPL-2.0) 開源。GeckoView 及其相關元件遵循 Mozilla 的相應開源授權。Jetpack Compose、Material 3 和 AndroidX 程式庫遵循各自授權條款。</string>
     <string name="s403">GitHub 儲存庫</string>
     <string name="about_github_sub">前往存取</string>

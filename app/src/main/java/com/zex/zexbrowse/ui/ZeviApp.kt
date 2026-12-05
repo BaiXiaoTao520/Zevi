@@ -45,6 +45,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -330,7 +332,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
+enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, DARK_READER, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
 
 data class QuickSite(val title: String, val url: String, val icon: String)
 
@@ -1769,6 +1771,7 @@ private fun PageContent(
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onSettings = { navigate(Page.SETTINGS) },
+            onDarkReaderPage = { navigate(Page.DARK_READER) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
             onAllTabsClosed = resetToHome,
@@ -1840,6 +1843,10 @@ private fun PageContent(
             onExitDebug = onExitDebug
         )
         Page.NETWORK_DIAGNOSTICS -> NetworkDiagnosticsScreen(onBack = goBack)
+        Page.DARK_READER -> DarkReaderPageScreen(
+            viewModel = browserViewModel,
+            onBack = goBack
+        )
         Page.SITE_SETTINGS -> WebSiteSettingsScreen(
             settings = settings,
             setForceDarkWeb = { scope.launch { settingsStore.forceDarkWeb(it) } },
@@ -4122,6 +4129,7 @@ private fun ToolboxCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     badge: String? = null,
+    iconRes: Int? = null,
     onClick: () -> Unit
 ) {
     val tint = if (enabled) MaterialTheme.colorScheme.onSurface
@@ -4139,7 +4147,16 @@ private fun ToolboxCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box {
-                Icon(icon, null, modifier = Modifier.size(24.dp), tint = tint)
+                if (iconRes != null) {
+                    Image(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        alpha = if (enabled) 1f else 0.4f
+                    )
+                } else {
+                    Icon(icon, null, modifier = Modifier.size(24.dp), tint = tint)
+                }
                 if (badge != null) {
                     Surface(
                         modifier = Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-10).dp),
@@ -4192,6 +4209,8 @@ private fun BrowserToolboxSheet(
     onToggleBookmark: () -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
+    darkReaderEnabled: Boolean,
+    onDarkReaderSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -4247,6 +4266,21 @@ private fun BrowserToolboxSheet(
                 ) { run(onToggleBookmark) }
                 ToolboxCard(stringResource(R.string.s117), Icons.Default.Download, Modifier.weight(1f)) { run(onDownloads) }
                 ToolboxCard(stringResource(R.string.s118), Icons.Default.Settings, Modifier.weight(1f)) { run(onSettings) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxCard(
+                    stringResource(R.string.toolbox_darkreader),
+                    Icons.Rounded.DarkMode,
+                    Modifier.weight(1f),
+                    enabled = darkReaderEnabled,
+                    iconRes = if (isSystemInDarkTheme()) {
+                        R.drawable.darkreader_icon_dark
+                    } else {
+                        R.drawable.darkreader_icon_light
+                    }
+                ) { run(onDarkReaderSettings) }
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -4393,6 +4427,7 @@ private fun BrowserScreen(
     onTabs: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
+    onDarkReaderPage: () -> Unit,
     onIncognitoHome: () -> Unit,
     onAllTabsClosed: () -> Unit,
     onReturnHomeImmediately: () -> Unit
@@ -4771,6 +4806,22 @@ private fun BrowserScreen(
             onToggleBookmark = toggleBookmark,
             onDownloads = onDownloads,
             onSettings = onSettings,
+            darkReaderEnabled = settings.forceDarkWeb,
+            onDarkReaderSettings = {
+                val url = runCatching {
+                    (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
+                }.getOrNull()
+                if (url != null) {
+                    viewModel.openDarkReaderPage(url)
+                    onDarkReaderPage()
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toolbox_darkreader_unavailable),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onDismiss = { showToolbox = false }
         )
     }
@@ -7274,11 +7325,11 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
                     shape = MaterialTheme.shapes.small
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.DarkMode,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                        // 用 Dark Reader 自己的图标，用户一眼能认出是这个扩展在起作用
+                        Image(
+                            painter = painterResource(R.drawable.darkreader_icon),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
@@ -7335,6 +7386,49 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
                 }
             }
         }
+    }
+}
+
+/** Dark Reader 自己的设置页：独立成页，返回时释放会话 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DarkReaderPageScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+    val session by viewModel.darkReaderSession.collectAsState()
+    val current = session
+    val exitRequested by viewModel.darkReaderExit.collectAsState()
+    LaunchedEffect(exitRequested) {
+        if (exitRequested) {
+            viewModel.consumeDarkReaderExit()
+            onBack()
+        }
+    }
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(R.string.toolbox_darkreader)) },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.s063)) }
+            },
+            actions = {
+                IconButton(onClick = { runCatching { current?.reload() } }) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.s112))
+                }
+            }
+        )
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (current != null) {
+                key(current) {
+                    AndroidView(
+                        factory = { GeckoView(it).apply { setSession(current) } },
+                        modifier = Modifier.fillMaxSize(),
+                        onRelease = { it.releaseSession() }
+                    )
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.closeDarkReaderPage() }
     }
 }
 

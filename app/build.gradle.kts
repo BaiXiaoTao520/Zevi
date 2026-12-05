@@ -38,11 +38,6 @@ val afdianToken: String = (System.getenv("AFDIAN_TOKEN")
 
 android {
     namespace = "com.zex.zexbrowse"
-    // 内置扩展以 .xpi 形式随 APK 分发：Gecko 通过 jar: 协议读取，
-    // 压缩后的条目无法再按 zip 解析，必须保持不压缩
-    androidResources {
-        noCompress += "xpi"
-    }
     androidResources {
         // Keep the default exclusions except <dir>_* so GeckoView can read Dark Reader's _locales.
         ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
@@ -60,7 +55,7 @@ android {
         minSdk = 30
         targetSdk = 37
         versionCode = 121
-        versionName = "14.1.1.beta.3"
+        versionName = "14.1.1.beta.4"
         ndk { abiFilters += "arm64-v8a" }
 
         // GeckoView 内核主版本号（如 "160.0"），供 UA 生成与兜底使用
