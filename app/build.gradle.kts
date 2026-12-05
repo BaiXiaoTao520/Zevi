@@ -38,6 +38,10 @@ val afdianToken: String = (System.getenv("AFDIAN_TOKEN")
 
 android {
     namespace = "com.zex.zexbrowse"
+    androidResources {
+        // Keep the default exclusions except <dir>_* so GeckoView can read Dark Reader's _locales.
+        ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~"
+    }
     // GeckoView 160 的 AAR 元数据要求 compileSdk 37.2（Compose 1.13 要求 37.1，取更高者）。
     // 带 minor 的 API 级别必须用块语法；sdkmanager 包名为 platforms;android-37.2
     compileSdk {
@@ -50,8 +54,8 @@ android {
         applicationId = "com.zex.zexbrowse"
         minSdk = 30
         targetSdk = 37
-        versionCode = 120
-        versionName = "14.1.0"
+        versionCode = 121
+        versionName = "14.1.1.beta"
         ndk { abiFilters += "arm64-v8a" }
 
         // GeckoView 内核主版本号（如 "160.0"），供 UA 生成与兜底使用
