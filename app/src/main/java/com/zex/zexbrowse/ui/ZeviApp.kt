@@ -1484,6 +1484,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                             PageContent(
                                 destination = backTarget,
                                 settings = settings,
+                                darkTheme = useDarkTheme,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
@@ -1570,6 +1571,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                             PageContent(
                                 destination = destination,
                                 settings = settings,
+                                darkTheme = useDarkTheme,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
@@ -1699,6 +1701,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 private fun PageContent(
     destination: Page,
     settings: BrowserSettings,
+    darkTheme: Boolean,
     searchHistory: List<String>,
     settingsStore: SettingsStore,
     browserViewModel: BrowserViewModel,
@@ -1763,11 +1766,12 @@ private fun PageContent(
             viewModel = browserViewModel,
             settings = settings,
             settingsStore = settingsStore,
-            darkTheme = useDarkTheme,
+            darkTheme = darkTheme,
             onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onSettings = { navigate(Page.SETTINGS) },
+            onOpenDarkReader = { navigate(Page.DARK_READER) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
             onAllTabsClosed = resetToHome,
@@ -4424,6 +4428,7 @@ private fun BrowserScreen(
     onTabs: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
+    onOpenDarkReader: () -> Unit,
     onIncognitoHome: () -> Unit,
     onAllTabsClosed: () -> Unit,
     onReturnHomeImmediately: () -> Unit
@@ -4810,7 +4815,7 @@ private fun BrowserScreen(
                 }.getOrNull()
                 if (url != null) {
                     viewModel.openDarkReaderPage(url)
-                    navigate(Page.DARK_READER)
+                    onOpenDarkReader()
                 } else {
                     Toast.makeText(
                         context,
