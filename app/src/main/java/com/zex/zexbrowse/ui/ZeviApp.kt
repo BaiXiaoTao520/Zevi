@@ -7392,6 +7392,9 @@ private fun DarkReaderPageScreen(viewModel: BrowserViewModel, onBack: () -> Unit
     val exitRequested by viewModel.darkReaderExit.collectAsState()
     LaunchedEffect(exitRequested) {
         if (exitRequested) {
+            // 等返回手势的动画回调结束再改导航栈：
+            // 手势进行中替换页面会让 navigationevent 找不到所属 dispatcher 而崩溃
+            delay(150)
             viewModel.consumeDarkReaderExit()
             onBack()
         }
