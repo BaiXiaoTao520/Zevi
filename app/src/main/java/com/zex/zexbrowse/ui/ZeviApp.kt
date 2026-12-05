@@ -1793,7 +1793,6 @@ private fun PageContent(
         Page.BROWSER -> BrowserScreen(
             viewModel = browserViewModel,
             isCurrentVisit = isCurrentVisit,
-            darkReaderRetryScope = scope,
             settings = settings,
             settingsStore = settingsStore,
             darkTheme = darkTheme,
@@ -4453,7 +4452,6 @@ private fun MenuRow(
 private fun BrowserScreen(
     viewModel: BrowserViewModel,
     isCurrentVisit: () -> Boolean,
-    darkReaderRetryScope: kotlinx.coroutines.CoroutineScope,
     settings: BrowserSettings,
     settingsStore: SettingsStore,
     darkTheme: Boolean = false,
@@ -4843,39 +4841,30 @@ private fun BrowserScreen(
             darkTheme = darkTheme,
             onDarkReaderSettings = openSettings@{
                 if (!isCurrentVisit()) return@openSettings
-                val app = context.applicationContext as com.zex.zexbrowse.ZeviApplication
-                val openPage: (String?) -> Unit = { url ->
-                    if (url != null) {
-                        viewModel.openDarkReaderPage(url)
-                        onOpenDarkReader()
-                    } else {
-                        Toast.makeText(
-                            context,
-                            context.getString(R.string.toolbox_darkreader_no_page),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
+                // 浅色模式下内置扩展不会启用，设置页也打不开：
+                // 这里直接给提示，不再等待注册，避免点了半天没反应
+                if (!darkTheme) {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toolbox_darkreader_light_only),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    return@openSettings
                 }
-                val url = runCatching { app.darkReaderOptionsUrl() }.getOrNull()
+                val url = runCatching {
+                    val application = context.applicationContext as com.zex.zexbrowse.ZeviApplication
+                    application.ensureDarkExtension()
+                    application.darkReaderOptionsUrl()
+                }.getOrNull()
                 if (url != null) {
-                    openPage(url)
+                    viewModel.openDarkReaderPage(url)
+                    onOpenDarkReader()
                 } else {
-                    // 浅色模式下扩展可能还没注册过：先触发注册，稍后重试一次
-                    runCatching { app.ensureDarkExtension() }
-                    darkReaderRetryScope.launch {
-                        // 注册是异步的：轮询最多 3 秒等设置页地址就绪
-                        var waited = 0
-                        while (waited < 3000) {
-                            delay(200)
-                            waited += 200
-                            val ready = runCatching { app.darkReaderOptionsUrl() }.getOrNull()
-                            if (ready != null) {
-                                if (isCurrentVisit()) openPage(ready)
-                                return@launch
-                            }
-                        }
-                        if (isCurrentVisit()) openPage(null)
-                    }
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toolbox_darkreader_no_page),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             },
             onDismiss = { showToolbox = false }
