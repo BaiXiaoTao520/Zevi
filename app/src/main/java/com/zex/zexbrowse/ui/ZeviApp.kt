@@ -1146,7 +1146,6 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         else -> androidx.compose.foundation.isSystemInDarkTheme()
     }
 
-    val forceDarkBusy by browserViewModel.forceDarkApplying.collectAsState()
     LaunchedEffect(useDarkTheme, settings.forceDarkWeb) {
         browserViewModel.applyForceDark(useDarkTheme, settings.forceDarkWeb)
     }
@@ -1485,11 +1484,11 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                             PageContent(
                                 destination = backTarget,
                                 settings = settings,
+                                darkTheme = useDarkTheme,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
-                                forceDarkBusy = forceDarkBusy,
-                                scope = scope,
+                                                    scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
                                 requestDefaultBrowser = requestDefaultBrowser,
@@ -1572,10 +1571,10 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                             PageContent(
                                 destination = destination,
                                 settings = settings,
+                                darkTheme = useDarkTheme,
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
-                                forceDarkBusy = forceDarkBusy,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1702,10 +1701,10 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 private fun PageContent(
     destination: Page,
     settings: BrowserSettings,
+    darkTheme: Boolean,
     searchHistory: List<String>,
     settingsStore: SettingsStore,
     browserViewModel: BrowserViewModel,
-    forceDarkBusy: Boolean,
     scope: kotlinx.coroutines.CoroutineScope,
     context: Context,
     isDefaultBrowser: Boolean,
@@ -1767,11 +1766,12 @@ private fun PageContent(
             viewModel = browserViewModel,
             settings = settings,
             settingsStore = settingsStore,
+            darkTheme = darkTheme,
             onTabs = { incognito -> onTabsEntryIncognitoChange(incognito); onTabsIncognitoChange(incognito); navigate(Page.TABS) },
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onSettings = { navigate(Page.SETTINGS) },
-            onDarkReaderPage = { navigate(Page.DARK_READER) },
+            onOpenDarkReader = { navigate(Page.DARK_READER) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
             onAllTabsClosed = resetToHome,
@@ -1850,7 +1850,6 @@ private fun PageContent(
         Page.SITE_SETTINGS -> WebSiteSettingsScreen(
             settings = settings,
             setForceDarkWeb = { scope.launch { settingsStore.forceDarkWeb(it) } },
-            forceDarkBusy = forceDarkBusy,
             onSearchEngine = { navigate(Page.SEARCH_ENGINE) },
             onUserAgent = { navigate(Page.USER_AGENT) },
             onBack = goBack
@@ -4210,6 +4209,7 @@ private fun BrowserToolboxSheet(
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
     darkReaderEnabled: Boolean,
+    darkTheme: Boolean,
     onDarkReaderSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -4273,7 +4273,7 @@ private fun BrowserToolboxSheet(
                     Icons.Rounded.DarkMode,
                     Modifier.weight(1f),
                     enabled = darkReaderEnabled,
-                    iconRes = if (isSystemInDarkTheme()) {
+                    iconRes = if (darkTheme) {
                         R.drawable.darkreader_icon_dark
                     } else {
                         R.drawable.darkreader_icon_light
@@ -4424,10 +4424,11 @@ private fun BrowserScreen(
     viewModel: BrowserViewModel,
     settings: BrowserSettings,
     settingsStore: SettingsStore,
+    darkTheme: Boolean = false,
     onTabs: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
-    onDarkReaderPage: () -> Unit,
+    onOpenDarkReader: () -> Unit,
     onIncognitoHome: () -> Unit,
     onAllTabsClosed: () -> Unit,
     onReturnHomeImmediately: () -> Unit
@@ -4807,17 +4808,18 @@ private fun BrowserScreen(
             onDownloads = onDownloads,
             onSettings = onSettings,
             darkReaderEnabled = settings.forceDarkWeb,
+            darkTheme = darkTheme,
             onDarkReaderSettings = {
                 val url = runCatching {
                     (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
                 }.getOrNull()
                 if (url != null) {
                     viewModel.openDarkReaderPage(url)
-                    onDarkReaderPage()
+                    onOpenDarkReader()
                 } else {
                     Toast.makeText(
                         context,
-                        context.getString(R.string.toolbox_darkreader_unavailable),
+                        context.getString(R.string.toolbox_darkreader_no_page),
                         Toast.LENGTH_SHORT
                     ).show()
                 }
@@ -7319,20 +7321,12 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    modifier = Modifier.size(36.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    shape = MaterialTheme.shapes.small
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        // 用 Dark Reader 自己的图标，用户一眼能认出是这个扩展在起作用
-                        Image(
-                            painter = painterResource(R.drawable.darkreader_icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
+                // 直接用扩展图标本身，不加底色方块
+                Image(
+                    painter = painterResource(R.drawable.darkreader_icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp)
+                )
                 Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
@@ -7457,7 +7451,6 @@ private fun downloadDirectoryLabel(context: Context, settings: BrowserSettings):
 private fun WebSiteSettingsScreen(
     settings: BrowserSettings,
     setForceDarkWeb: (Boolean) -> Unit,
-    forceDarkBusy: Boolean = false,
     onSearchEngine: () -> Unit,
     onUserAgent: () -> Unit,
     onBack: () -> Unit
@@ -7482,7 +7475,6 @@ private fun WebSiteSettingsScreen(
                     if (want && !settings.forceDarkWeb) showDarkConfirm = true else setForceDarkWeb(want)
                 },
                 leading = Icons.Rounded.DarkMode,
-                busy = forceDarkBusy
             )
         }
         item { SectionHeader(stringResource(R.string.s349)) }
@@ -9251,7 +9243,7 @@ private fun SettingsNavCard(
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, leading: androidx.compose.ui.graphics.vector.ImageVector? = null, busy: Boolean = false) {
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, leading: androidx.compose.ui.graphics.vector.ImageVector? = null) {
     // 卡片式开关行：与设置页入口卡片保持一致的圆角与留白，
     // 不再用裸 ListItem（在卡片页面里显得扁平且分隔不清）
     val (iconBg, iconFg) = cardIconColors(LocalVibrantTheme.current, title.hashCode())
@@ -9286,12 +9278,7 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onCheck
                 )
             }
             Spacer(Modifier.width(8.dp))
-            if (busy) {
-                // 扩展启用/停用是异步的：原地转圈，避免用户以为没点上
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                Switch(checked = checked, onCheckedChange = onCheckedChange)
-            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }
