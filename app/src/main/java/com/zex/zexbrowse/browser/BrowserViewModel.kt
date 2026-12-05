@@ -288,10 +288,35 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 .usePrivateMode(selected?.incognito == true)
                 .build()
             val session = GeckoSession(settings)
+            // 扩展设置页里的「帮助」「官网」等按钮走 target=_blank：
+            // 不接 onNewSession 会被静默丢弃，表现为点了没反应。
+            // 这里改为在普通标签里打开，并退出专属页回到浏览界面。
+            session.navigationDelegate = object : GeckoSession.NavigationDelegate {
+                override fun onNewSession(
+                    session: GeckoSession,
+                    uri: String
+                ): GeckoResult<GeckoSession>? {
+                    mainHandler.post {
+                        if (_darkReaderSession.value !== session) return@post
+                        closeDarkReaderPage()
+                        newTab(initialUrl = uri)
+                        _darkReaderExit.value = true
+                    }
+                    return null
+                }
+            }
             session.open(runtime)
             session.loadUri(url)
             _darkReaderSession.value = session
         }
+    }
+
+    /** 专属页里有跳转链接被点击：界面据此退回浏览页 */
+    private val _darkReaderExit = MutableStateFlow(false)
+    val darkReaderExit = _darkReaderExit.asStateFlow()
+
+    fun consumeDarkReaderExit() {
+        _darkReaderExit.value = false
     }
 
     fun closeDarkReaderPage() {

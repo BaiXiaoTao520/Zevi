@@ -7393,6 +7393,13 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
 private fun DarkReaderPageScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     val session by viewModel.darkReaderSession.collectAsState()
     val current = session
+    val exitRequested by viewModel.darkReaderExit.collectAsState()
+    LaunchedEffect(exitRequested) {
+        if (exitRequested) {
+            viewModel.consumeDarkReaderExit()
+            onBack()
+        }
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.toolbox_darkreader)) },
