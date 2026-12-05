@@ -63,6 +63,10 @@ class ZeviApplication : Application() {
      */
     private var darkExtension: WebExtension? = null
 
+    /** 内置 Dark Reader 扩展对象；未就绪时为 null */
+    val darkReaderExtension: WebExtension?
+        get() = darkExtension
+
     /** Dark Reader 自己的设置页地址；扩展未就绪时返回 null */
     fun darkReaderOptionsUrl(): String? =
         runCatching { darkExtension?.metaData?.optionsPageUrl?.takeIf { it.isNotBlank() } }.getOrNull()
