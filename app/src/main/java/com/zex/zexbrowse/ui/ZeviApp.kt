@@ -4852,7 +4852,9 @@ private fun BrowserScreen(
                     return@openSettings
                 }
                 val url = runCatching {
-                    (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
+                    val application = context.applicationContext as com.zex.zexbrowse.ZeviApplication
+                    application.ensureDarkExtension()
+                    application.darkReaderOptionsUrl()
                 }.getOrNull()
                 if (url != null) {
                     viewModel.openDarkReaderPage(url)
