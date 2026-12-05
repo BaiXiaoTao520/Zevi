@@ -1094,10 +1094,36 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     // 导航方向：true=前进（入栈），false=后退（出栈）。
     // 不能靠比较栈深度推断（状态更新时序不可靠），而是在导航时显式记录。
     var navForward by remember { mutableStateOf(true) }
-    val pageEntry = navStack
-    val page = pageEntry.last()
-    val navigate: (Page) -> Unit = { navForward = true; navStack = navStack + it }
-    val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; navStack = navStack.dropLast(1) } }
+    var pageVisit by remember { mutableStateOf(Any()) }
+    val currentVisit = pageVisit
+    val page = navStack.last()
+    fun endDarkReaderVisit() {
+        browserViewModel.consumeDarkReaderExit()
+        browserViewModel.closeDarkReaderPage()
+    }
+    fun setNavStack(next: List<Page>) {
+        if (navStack == next) return
+        // AnimatedContent can retain the outgoing page after navigation commits.
+        if (navStack.last() == Page.DARK_READER) endDarkReaderVisit()
+        pageVisit = Any()
+        navStack = next
+    }
+    val navigate: (Page) -> Unit = { navForward = true; setNavStack(navStack + it) }
+    val goBack: () -> Unit = { if (navStack.size > 1) { navForward = false; setNavStack(navStack.dropLast(1)) } }
+    val darkReaderExitRequested by browserViewModel.darkReaderExit.collectAsState()
+    LaunchedEffect(currentVisit, darkReaderExitRequested) {
+        if (page == Page.DARK_READER && darkReaderExitRequested) {
+            // 等返回手势的动画回调结束再改导航栈：
+            // 手势进行中替换页面会让 navigationevent 找不到所属 dispatcher 而崩溃
+            delay(150)
+            if (pageVisit === currentVisit && browserViewModel.darkReaderExit.value) goBack()
+        }
+    }
+    DisposableEffect(browserViewModel) {
+        onDispose {
+            if (navStack.last() == Page.DARK_READER) endDarkReaderVisit()
+        }
+    }
     // 在标签管理页选中某个标签后进入浏览页：把栈顶的标签管理页换成浏览页。
     // 从首页进来的话单纯 goBack 会退回首页、看不到刚选的标签；
     // 从浏览页进来的话直接出栈即可，不能再压一层 BROWSER，否则返回键会重复。
@@ -1105,10 +1131,10 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         val withoutTabs = navStack.dropLast(1)
         if (withoutTabs.lastOrNull() == Page.BROWSER) {
             navForward = false
-            navStack = withoutTabs
+            setNavStack(withoutTabs)
         } else {
             navForward = true
-            navStack = withoutTabs + Page.BROWSER
+            setNavStack(withoutTabs + Page.BROWSER)
         }
     }
     // 退出调试模式：直接回设置首页。解锁标志此时已清除，高级设置入口会立刻消失，
@@ -1116,11 +1142,11 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val exitDebugMode: () -> Unit = {
         val settingsIndex = navStack.indexOf(Page.SETTINGS)
         navForward = false
-        navStack = if (settingsIndex >= 0) {
+        setNavStack(if (settingsIndex >= 0) {
             navStack.take(settingsIndex + 1)
         } else {
             listOf(Page.HOME, Page.SETTINGS)
-        }
+        })
     }
     // 扩展详情页当前查看的扩展 id：只存 id，Gecko 对象不进界面状态
     var tabsIncognito by remember { mutableStateOf(false) }
@@ -1164,10 +1190,10 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
         // 此时若无条件 newTab 就会出现两个标签页（原问题是两个空白页）。
         // 仅当当前标签已经加载过内容（非空白）时，才新建标签，避免覆盖用户正在看的网页。
         if (browserViewModel.loadExternalUrl(target)) {
-            navStack = listOf(Page.HOME, Page.BROWSER)
+            setNavStack(listOf(Page.HOME, Page.BROWSER))
         } else {
             browserViewModel.newTab(initialUrl = target)
-            navStack = listOf(Page.HOME, Page.BROWSER)
+            setNavStack(listOf(Page.HOME, Page.BROWSER))
         }
         onIncomingUrlHandled()
     }
@@ -1325,7 +1351,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val predictiveEnabled = canHandleBack && page != Page.BROWSER
     val performBack: () -> Unit = {
         if (page == Page.BROWSER && (browserViewModel.selected?.canGoBack == true || browserViewModel.selected?.restrictedEngine != null || browserViewModel.selected?.fakeSite != null)) {
-            browserViewModel.back { navForward = false; navStack = listOf(Page.HOME) }
+            browserViewModel.back { navForward = false; setNavStack(listOf(Page.HOME)) }
         } else {
             goBack()
         }
@@ -1499,8 +1525,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
                                 openBrowser = openBrowser,
-                                resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
-                                resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
+                                resetToHome = { navForward = false; setNavStack(listOf(Page.HOME)) },
+                                resetToHomeImmediately = { browserExitReset++; navForward = false; setNavStack(listOf(Page.HOME)) },
                                 goBack = goBack,
                                 onSponsor = { sponsorInfo = true },
                                 onLanguage = { showLanguageSheet = true },
@@ -1570,6 +1596,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                         ) { destination ->
                             PageContent(
                                 destination = destination,
+                                isCurrentVisit = { destination == page && pageVisit === currentVisit },
                                 settings = settings,
                                 darkTheme = useDarkTheme,
                                 searchHistory = settings.searchHistory,
@@ -1586,8 +1613,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 onTabsEntryIncognitoChange = { tabsEntryIncognito = it },
                                 navigate = navigate,
                                 openBrowser = openBrowser,
-                                resetToHome = { navForward = false; navStack = listOf(Page.HOME) },
-                                resetToHomeImmediately = { browserExitReset++; navForward = false; navStack = listOf(Page.HOME) },
+                                resetToHome = { navForward = false; setNavStack(listOf(Page.HOME)) },
+                                resetToHomeImmediately = { browserExitReset++; navForward = false; setNavStack(listOf(Page.HOME)) },
                                 goBack = goBack,
                                 onSponsor = { sponsorInfo = true },
                                 onLanguage = { showLanguageSheet = true },
@@ -1700,6 +1727,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
 @Composable
 private fun PageContent(
     destination: Page,
+    isCurrentVisit: () -> Boolean = { false },
     settings: BrowserSettings,
     darkTheme: Boolean,
     searchHistory: List<String>,
@@ -1764,6 +1792,8 @@ private fun PageContent(
         )
         Page.BROWSER -> BrowserScreen(
             viewModel = browserViewModel,
+            isCurrentVisit = isCurrentVisit,
+            darkReaderRetryScope = scope,
             settings = settings,
             settingsStore = settingsStore,
             darkTheme = darkTheme,
@@ -1845,7 +1875,7 @@ private fun PageContent(
         Page.NETWORK_DIAGNOSTICS -> NetworkDiagnosticsScreen(onBack = goBack)
         Page.DARK_READER -> DarkReaderPageScreen(
             viewModel = browserViewModel,
-            onBack = goBack
+            onBack = { if (isCurrentVisit()) goBack() }
         )
         Page.SITE_SETTINGS -> WebSiteSettingsScreen(
             settings = settings,
@@ -4422,6 +4452,8 @@ private fun MenuRow(
 @Composable
 private fun BrowserScreen(
     viewModel: BrowserViewModel,
+    isCurrentVisit: () -> Boolean,
+    darkReaderRetryScope: kotlinx.coroutines.CoroutineScope,
     settings: BrowserSettings,
     settingsStore: SettingsStore,
     darkTheme: Boolean = false,
@@ -4809,19 +4841,31 @@ private fun BrowserScreen(
             onSettings = onSettings,
             darkReaderEnabled = settings.forceDarkWeb,
             darkTheme = darkTheme,
-            onDarkReaderSettings = {
-                val url = runCatching {
-                    (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
-                }.getOrNull()
+            onDarkReaderSettings = openSettings@{
+                if (!isCurrentVisit()) return@openSettings
+                val app = context.applicationContext as com.zex.zexbrowse.ZeviApplication
+                val openPage: (String?) -> Unit = { url ->
+                    if (url != null) {
+                        viewModel.openDarkReaderPage(url)
+                        onOpenDarkReader()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.toolbox_darkreader_no_page),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                val url = runCatching { app.darkReaderOptionsUrl() }.getOrNull()
                 if (url != null) {
-                    viewModel.openDarkReaderPage(url)
-                    onOpenDarkReader()
+                    openPage(url)
                 } else {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.toolbox_darkreader_no_page),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    // 浅色模式下扩展可能还没注册过：先触发注册，稍后重试一次
+                    runCatching { app.ensureDarkExtension() }
+                    darkReaderRetryScope.launch {
+                        delay(800)
+                        if (isCurrentVisit()) openPage(runCatching { app.darkReaderOptionsUrl() }.getOrNull())
+                    }
                 }
             },
             onDismiss = { showToolbox = false }
@@ -7389,13 +7433,6 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
 private fun DarkReaderPageScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
     val session by viewModel.darkReaderSession.collectAsState()
     val current = session
-    val exitRequested by viewModel.darkReaderExit.collectAsState()
-    LaunchedEffect(exitRequested) {
-        if (exitRequested) {
-            viewModel.consumeDarkReaderExit()
-            onBack()
-        }
-    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text(stringResource(R.string.toolbox_darkreader)) },
@@ -7420,9 +7457,6 @@ private fun DarkReaderPageScreen(viewModel: BrowserViewModel, onBack: () -> Unit
                 }
             }
         }
-    }
-    DisposableEffect(Unit) {
-        onDispose { viewModel.closeDarkReaderPage() }
     }
 }
 
@@ -9457,15 +9491,14 @@ private fun AboutScreen(
             ) {
                 Column(Modifier.fillMaxWidth().padding(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            modifier = Modifier.size(48.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = MaterialTheme.shapes.medium
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Public, null, tint = MaterialTheme.colorScheme.onPrimaryContainer, modifier = Modifier.size(26.dp))
-                            }
-                        }
+                        Image(
+                            painter = painterResource(R.drawable.app_icon),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(MaterialTheme.shapes.medium)
+                        )
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Zevi", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)

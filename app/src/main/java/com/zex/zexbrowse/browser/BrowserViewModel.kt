@@ -283,6 +283,25 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
     fun openDarkReaderPage(url: String) {
         closeDarkReaderPage()
+        // 设置页里的「Settings」「帮助」等按钮走 browser.tabs.create：
+        // 不注册 TabDelegate 时 Gecko 会报 No listener 并静默丢弃，点了毫无反应
+        runCatching {
+            forceDarkApplication().darkReaderExtension?.setTabDelegate(object : WebExtension.TabDelegate {
+                override fun onNewTab(
+                    source: WebExtension,
+                    createDetails: WebExtension.CreateTabDetails
+                ): GeckoResult<GeckoSession>? {
+                    val target = createDetails.url?.takeIf { it.isNotBlank() } ?: return null
+                    mainHandler.post {
+                        val hadDarkReaderPage = _darkReaderSession.value != null
+                        if (hadDarkReaderPage) closeDarkReaderPage()
+                        newTab(initialUrl = target)
+                        if (hadDarkReaderPage) _darkReaderExit.value = true
+                    }
+                    return null
+                }
+            })
+        }
         runCatching {
             val settings = GeckoSessionSettings.Builder()
                 .usePrivateMode(selected?.incognito == true)
