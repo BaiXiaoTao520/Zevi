@@ -87,7 +87,7 @@ class ZeviApplication : Application() {
 
         runCatching {
             runtime.webExtensionController
-                .ensureBuiltIn("resource://android/assets/web_extensions/darkreader/", "addon@darkreader.org")
+                .ensureBuiltIn("resource://android/assets/web_extensions/darkreader.xpi", "addon@darkreader.org")
                 .accept({ extension: WebExtension? ->
                     if (extension == null) {
                         fail(IllegalStateException("Dark Reader registration returned no extension"))
