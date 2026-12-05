@@ -62,6 +62,10 @@ class ZeviApplication : Application() {
      * 网页仍被强制暗化。
      */
     private var darkExtension: WebExtension? = null
+
+    /** Dark Reader 自己的设置页地址；扩展未就绪时返回 null */
+    fun darkReaderOptionsUrl(): String? =
+        runCatching { darkExtension?.metaData?.optionsPageUrl?.takeIf { it.isNotBlank() } }.getOrNull()
     private data class DarkExtensionUpdate(val enabled: Boolean, val onComplete: (Throwable?) -> Unit)
 
     // Registration, updates, and their Gecko callbacks are all handled on the main thread.

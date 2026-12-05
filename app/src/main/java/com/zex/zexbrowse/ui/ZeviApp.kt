@@ -4193,6 +4193,8 @@ private fun BrowserToolboxSheet(
     onToggleBookmark: () -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
+    darkReaderEnabled: Boolean,
+    onDarkReaderSettings: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -4248,6 +4250,16 @@ private fun BrowserToolboxSheet(
                 ) { run(onToggleBookmark) }
                 ToolboxCard(stringResource(R.string.s117), Icons.Default.Download, Modifier.weight(1f)) { run(onDownloads) }
                 ToolboxCard(stringResource(R.string.s118), Icons.Default.Settings, Modifier.weight(1f)) { run(onSettings) }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ToolboxCard(
+                    stringResource(R.string.toolbox_darkreader),
+                    Icons.Rounded.DarkMode,
+                    Modifier.weight(1f),
+                    enabled = darkReaderEnabled
+                ) { run(onDarkReaderSettings) }
+                Spacer(Modifier.weight(1f))
+                Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -4772,6 +4784,21 @@ private fun BrowserScreen(
             onToggleBookmark = toggleBookmark,
             onDownloads = onDownloads,
             onSettings = onSettings,
+            darkReaderEnabled = settings.forceDarkWeb,
+            onDarkReaderSettings = {
+                val url = runCatching {
+                    (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
+                }.getOrNull()
+                if (url != null) {
+                    viewModel.newTab(initialUrl = url)
+                } else {
+                    Toast.makeText(
+                        context,
+                        context.getString(R.string.toolbox_darkreader_unavailable),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
             onDismiss = { showToolbox = false }
         )
     }
