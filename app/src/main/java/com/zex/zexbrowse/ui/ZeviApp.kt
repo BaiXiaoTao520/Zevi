@@ -46,6 +46,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -4127,6 +4128,7 @@ private fun ToolboxCard(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     badge: String? = null,
+    iconRes: Int? = null,
     onClick: () -> Unit
 ) {
     val tint = if (enabled) MaterialTheme.colorScheme.onSurface
@@ -4144,7 +4146,16 @@ private fun ToolboxCard(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box {
-                Icon(icon, null, modifier = Modifier.size(24.dp), tint = tint)
+                if (iconRes != null) {
+                    Image(
+                        painter = painterResource(iconRes),
+                        contentDescription = null,
+                        modifier = Modifier.size(24.dp),
+                        alpha = if (enabled) 1f else 0.4f
+                    )
+                } else {
+                    Icon(icon, null, modifier = Modifier.size(24.dp), tint = tint)
+                }
                 if (badge != null) {
                     Surface(
                         modifier = Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-10).dp),
@@ -4260,7 +4271,12 @@ private fun BrowserToolboxSheet(
                     stringResource(R.string.toolbox_darkreader),
                     Icons.Rounded.DarkMode,
                     Modifier.weight(1f),
-                    enabled = darkReaderEnabled
+                    enabled = darkReaderEnabled,
+                    iconRes = if (isSystemInDarkTheme()) {
+                        R.drawable.darkreader_icon_dark
+                    } else {
+                        R.drawable.darkreader_icon_light
+                    }
                 ) { run(onDarkReaderSettings) }
                 Spacer(Modifier.weight(1f))
                 Spacer(Modifier.weight(1f))
