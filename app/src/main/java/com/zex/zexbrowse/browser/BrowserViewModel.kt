@@ -293,9 +293,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 ): GeckoResult<GeckoSession>? {
                     val target = createDetails.url?.takeIf { it.isNotBlank() } ?: return null
                     mainHandler.post {
-                        closeDarkReaderPage()
+                        val hadDarkReaderPage = _darkReaderSession.value != null
+                        if (hadDarkReaderPage) closeDarkReaderPage()
                         newTab(initialUrl = target)
-                        _darkReaderExit.value = true
+                        if (hadDarkReaderPage) _darkReaderExit.value = true
                     }
                     return null
                 }
