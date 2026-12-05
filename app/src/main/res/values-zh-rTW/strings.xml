@@ -459,6 +459,7 @@
     <string name="dark_confirm_enable">開啟</string>
     <string name="toolbox_darkreader">深色模式設定</string>
     <string name="toolbox_darkreader_unavailable">強制深色模式尚未開啟，請先在設定中啟用</string>
+    <string name="toolbox_darkreader_light_only">淺色模式下暫不支援此設定，如需調整請先切換到深色模式</string>
     <string name="toolbox_darkreader_no_page">暫時無法進入設定頁，目前狀態可能不支援此操作</string>
     <string name="s402">本專案採用 Mozilla Public License 2.0 (MPL-2.0) 開源。GeckoView 及其相關元件遵循 Mozilla 的相應開源授權。Jetpack Compose、Material 3 和 AndroidX 程式庫遵循各自授權條款。</string>
     <string name="s403">GitHub 儲存庫</string>
