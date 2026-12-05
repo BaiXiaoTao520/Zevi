@@ -7238,6 +7238,106 @@ private fun RootInstallConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit
     }
 }
 
+/** 强制深色模式开启前的二次确认：说明由内置 Dark Reader 提供，并提示兼容性 */
+@Composable
+private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var remaining by remember { mutableIntStateOf(10) }
+    val animateDismiss: () -> Unit = {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+        }
+    }
+    LaunchedEffect(Unit) {
+        while (remaining > 0) {
+            delay(1000)
+            remaining -= 1
+        }
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        dragHandle = { BottomSheetDefaults.DragHandle() }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    modifier = Modifier.size(36.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = MaterialTheme.shapes.small
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.DarkMode,
+                            null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column {
+                    Text(
+                        stringResource(R.string.dark_confirm_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        stringResource(R.string.dark_confirm_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh
+            ) {
+                Text(
+                    stringResource(R.string.dark_confirm_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()).padding(14.dp)
+                )
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(onClick = animateDismiss, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.dark_confirm_cancel))
+                }
+                Button(
+                    onClick = {
+                        if (remaining == 0) {
+                            onConfirm()
+                            animateDismiss()
+                        }
+                    },
+                    enabled = remaining == 0,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        if (remaining > 0) remaining.toString()
+                        else stringResource(R.string.dark_confirm_enable)
+                    )
+                }
+            }
+        }
+    }
+}
+
 /** 设置页内的分组标题 */
 @Composable
 private fun SectionHeader(title: String) {
@@ -7269,9 +7369,28 @@ private fun WebSiteSettingsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    var showDarkConfirm by remember { mutableStateOf(false) }
+    if (showDarkConfirm) {
+        DarkReaderConfirmSheet(
+            onConfirm = { setForceDarkWeb(true) },
+            onDismiss = { showDarkConfirm = false }
+        )
+    }
     SelectionScreen(stringResource(R.string.s207), onBack) {
         item { SectionHeader(stringResource(R.string.web_render_section)) }
-        item { SwitchRow(stringResource(R.string.s206), stringResource(R.string.s348), settings.forceDarkWeb, setForceDarkWeb, leading = Icons.Rounded.DarkMode, busy = forceDarkBusy) }
+        item {
+            SwitchRow(
+                stringResource(R.string.s206),
+                stringResource(R.string.s348),
+                settings.forceDarkWeb,
+                onCheckedChange = { want ->
+                    // 只在「从关到开」时弹确认；关闭直接生效
+                    if (want && !settings.forceDarkWeb) showDarkConfirm = true else setForceDarkWeb(want)
+                },
+                leading = Icons.Rounded.DarkMode,
+                busy = forceDarkBusy
+            )
+        }
         item { SectionHeader(stringResource(R.string.s349)) }
         item { SettingsNavCard(stringResource(R.string.s213), searchEngineLabel(context, settings), Icons.Rounded.ManageSearch, onSearchEngine, colorIndex = 2) }
         item { SettingsNavCard(stringResource(R.string.s219), userAgentLabel(context, settings), Icons.Default.Computer, onUserAgent, colorIndex = 3) }

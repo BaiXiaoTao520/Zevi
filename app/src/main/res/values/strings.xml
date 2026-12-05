@@ -453,6 +453,11 @@
     <string name="s397">复制下载链接</string>
     <string name="s401">版本 %1$s（%2$s）</string>
     <string name="about_darkreader_notice">本应用内置 Dark Reader 扩展（版本 4.9.136，作者 Dark Reader Ltd），其源码与许可遵循 Mozilla Public License 2.0 (MPL-2.0)，项目主页 https://github.com/darkreader/darkreader 。该扩展的原始版权归其作者所有。</string>
+    <string name="dark_confirm_title">开启强制深色模式</string>
+    <string name="dark_confirm_subtitle">使用内置 Dark Reader 为网页生成深色主题</string>
+    <string name="dark_confirm_body">强制深色模式由本应用内置的 Dark Reader 扩展提供（版本 4.9.136，作者 Dark Reader Ltd，遵循 MPL-2.0 许可）。开启后它会为原本没有深色主题的网页实时生成配色。\n\n需要注意：少数网站可能因为自身样式或脚本的缘故，出现配色异常、图片偏暗、元素错位等情况，这类问题源于网页本身，我们无法完全避免；遇到时可关闭本开关，或刷新页面重试。</string>
+    <string name="dark_confirm_cancel">暂不开启</string>
+    <string name="dark_confirm_enable">开启</string>
     <string name="s402">本项目采用 Mozilla Public License 2.0 (MPL-2.0) 开源。GeckoView 及其相关组件遵循 Mozilla 的相应开源许可。Jetpack Compose、Material 3 和 AndroidX 库遵循各自许可证。</string>
     <string name="s403">GitHub 仓库</string>
     <string name="about_github_sub">前往访问</string>

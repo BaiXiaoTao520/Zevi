@@ -453,6 +453,11 @@
     <string name="s397">Copy download link</string>
     <string name="s401">Version %1$s (%2$s)</string>
     <string name="about_darkreader_notice">This app bundles the Dark Reader extension (version 4.9.136, by Dark Reader Ltd). Its source code and license follow the Mozilla Public License 2.0 (MPL-2.0); project home: https://github.com/darkreader/darkreader . Original copyright belongs to its authors.</string>
+    <string name="dark_confirm_title">Turn on force dark mode</string>
+    <string name="dark_confirm_subtitle">Uses the bundled Dark Reader to generate dark themes</string>
+    <string name="dark_confirm_body">Force dark mode is powered by the Dark Reader extension bundled with this app (version 4.9.136, by Dark Reader Ltd, MPL-2.0). It generates a dark color scheme for pages that have none.\n\nNote: a few sites may show odd colors, dimmed images or misaligned elements because of their own styles or scripts. Such issues come from the page itself and cannot be fully avoided; you can turn this switch off or reload the page if it happens.</string>
+    <string name="dark_confirm_cancel">Not now</string>
+    <string name="dark_confirm_enable">Turn on</string>
     <string name="s402">This project is open source under the Mozilla Public License 2.0 (MPL-2.0). GeckoView and related components follow Mozilla\'s respective licenses. Jetpack Compose, Material 3 and AndroidX libraries follow their own licenses.</string>
     <string name="s403">GitHub repository</string>
     <string name="about_github_sub">Open on GitHub</string>
