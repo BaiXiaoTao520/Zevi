@@ -331,7 +331,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
+enum class Page { HOME, APP_RECOMMENDATIONS, BROWSER, INCOGNITO, TABS, SETTINGS, BOOKMARKS, DOWNLOADS, HISTORY, DOWNLOAD_DIRECTORY, GENERAL_SETTINGS, LANGUAGE, SITE_SETTINGS, DARK_READER, COOKIE_SETTINGS, STORAGE, HTTPS_ONLY, WEB_PERMISSIONS, SECURITY, ADBLOCK, NOTIFICATION, ADVANCED_SETTINGS, DEBUG, NETWORK_DIAGNOSTICS, SEARCH_ENGINE, USER_AGENT, CUSTOM_USER_AGENT, CLIPBOARD_PERMISSION, MIC_PERMISSION, EXTERNAL_APP_PERMISSION, ABOUT }
 
 data class QuickSite(val title: String, val url: String, val icon: String)
 
@@ -1841,6 +1841,10 @@ private fun PageContent(
             onExitDebug = onExitDebug
         )
         Page.NETWORK_DIAGNOSTICS -> NetworkDiagnosticsScreen(onBack = goBack)
+        Page.DARK_READER -> DarkReaderPageScreen(
+            viewModel = browserViewModel,
+            onBack = goBack
+        )
         Page.SITE_SETTINGS -> WebSiteSettingsScreen(
             settings = settings,
             setForceDarkWeb = { scope.launch { settingsStore.forceDarkWeb(it) } },
@@ -4790,7 +4794,8 @@ private fun BrowserScreen(
                     (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
                 }.getOrNull()
                 if (url != null) {
-                    viewModel.newTab(initialUrl = url)
+                    viewModel.openDarkReaderPage(url)
+                    navigate(Page.DARK_READER)
                 } else {
                     Toast.makeText(
                         context,
@@ -7363,6 +7368,42 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
                 }
             }
         }
+    }
+}
+
+/** Dark Reader 自己的设置页：独立成页，返回时释放会话 */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DarkReaderPageScreen(viewModel: BrowserViewModel, onBack: () -> Unit) {
+    val session by viewModel.darkReaderSession.collectAsState()
+    val current = session
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(stringResource(R.string.toolbox_darkreader)) },
+            navigationIcon = {
+                IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, stringResource(R.string.s063)) }
+            },
+            actions = {
+                IconButton(onClick = { runCatching { current?.reload() } }) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.s112))
+                }
+            }
+        )
+    }) { padding ->
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (current != null) {
+                key(current) {
+                    AndroidView(
+                        factory = { GeckoView(it).apply { setSession(current) } },
+                        modifier = Modifier.fillMaxSize(),
+                        onRelease = { it.releaseSession() }
+                    )
+                }
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { viewModel.closeDarkReaderPage() }
     }
 }
 

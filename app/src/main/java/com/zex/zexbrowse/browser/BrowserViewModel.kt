@@ -277,6 +277,30 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /** Dark Reader 设置页的会话：独立成页，不混进标签管理 */
+    private val _darkReaderSession = MutableStateFlow<GeckoSession?>(null)
+    val darkReaderSession = _darkReaderSession.asStateFlow()
+
+    fun openDarkReaderPage(url: String) {
+        closeDarkReaderPage()
+        runCatching {
+            val settings = GeckoSessionSettings.Builder()
+                .usePrivateMode(selected?.incognito == true)
+                .build()
+            val session = GeckoSession(settings)
+            session.open(runtime)
+            session.loadUri(url)
+            _darkReaderSession.value = session
+        }
+    }
+
+    fun closeDarkReaderPage() {
+        val session = _darkReaderSession.value
+        _darkReaderSession.value = null
+        session?.let { runCatching { it.close() } }
+        selected?.let { tab -> runCatching { runtime.webExtensionController.setTabActive(tab.session, true) } }
+    }
+
     fun newTab(incognito: Boolean = false, initialUrl: String? = null): GeckoSession {
         val (session, id) = createSession(incognito)
         _tabs.value = _tabs.value + BrowserTab(id, session, incognito); _selectedId.value = id
