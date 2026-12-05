@@ -4810,18 +4810,29 @@ private fun BrowserScreen(
             darkReaderEnabled = settings.forceDarkWeb,
             darkTheme = darkTheme,
             onDarkReaderSettings = {
-                val url = runCatching {
-                    (context.applicationContext as com.zex.zexbrowse.ZeviApplication).darkReaderOptionsUrl()
-                }.getOrNull()
+                val app = context.applicationContext as com.zex.zexbrowse.ZeviApplication
+                val openPage: (String?) -> Unit = { url ->
+                    if (url != null) {
+                        viewModel.openDarkReaderPage(url)
+                        onOpenDarkReader()
+                    } else {
+                        Toast.makeText(
+                            context,
+                            context.getString(R.string.toolbox_darkreader_no_page),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+                val url = runCatching { app.darkReaderOptionsUrl() }.getOrNull()
                 if (url != null) {
-                    viewModel.openDarkReaderPage(url)
-                    onOpenDarkReader()
+                    openPage(url)
                 } else {
-                    Toast.makeText(
-                        context,
-                        context.getString(R.string.toolbox_darkreader_no_page),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    // 浅色模式下扩展可能还没注册过：先触发注册，稍后重试一次
+                    runCatching { app.ensureDarkExtension() }
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                        { openPage(runCatching { app.darkReaderOptionsUrl() }.getOrNull()) },
+                        800
+                    )
                 }
             },
             onDismiss = { showToolbox = false }
