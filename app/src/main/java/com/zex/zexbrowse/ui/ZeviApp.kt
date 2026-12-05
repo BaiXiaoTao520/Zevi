@@ -4863,8 +4863,18 @@ private fun BrowserScreen(
                     // 浅色模式下扩展可能还没注册过：先触发注册，稍后重试一次
                     runCatching { app.ensureDarkExtension() }
                     darkReaderRetryScope.launch {
-                        delay(800)
-                        if (isCurrentVisit()) openPage(runCatching { app.darkReaderOptionsUrl() }.getOrNull())
+                        // 注册是异步的：轮询最多 3 秒等设置页地址就绪
+                        var waited = 0
+                        while (waited < 3000) {
+                            delay(200)
+                            waited += 200
+                            val ready = runCatching { app.darkReaderOptionsUrl() }.getOrNull()
+                            if (ready != null) {
+                                if (isCurrentVisit()) openPage(ready)
+                                return@launch
+                            }
+                        }
+                        if (isCurrentVisit()) openPage(null)
                     }
                 }
             },
