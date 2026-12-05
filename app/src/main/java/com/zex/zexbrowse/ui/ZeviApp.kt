@@ -1771,6 +1771,7 @@ private fun PageContent(
             onIncognitoHome = { navigate(Page.INCOGNITO) },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onSettings = { navigate(Page.SETTINGS) },
+            onDarkReaderPage = { navigate(Page.DARK_READER) },
             // 关掉最后一个标签（或点叉号）后回首页，而不是停在新建的 about 空白页；
             // 无痕环境同样回首页（首页会自动按当前模式进无痕入口）
             onAllTabsClosed = resetToHome,
@@ -4426,6 +4427,7 @@ private fun BrowserScreen(
     onTabs: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onSettings: () -> Unit,
+    onDarkReaderPage: () -> Unit,
     onIncognitoHome: () -> Unit,
     onAllTabsClosed: () -> Unit,
     onReturnHomeImmediately: () -> Unit
@@ -4811,7 +4813,7 @@ private fun BrowserScreen(
                 }.getOrNull()
                 if (url != null) {
                     viewModel.openDarkReaderPage(url)
-                    navigate(Page.DARK_READER)
+                    onDarkReaderPage()
                 } else {
                     Toast.makeText(
                         context,
