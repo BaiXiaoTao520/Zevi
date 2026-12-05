@@ -45,6 +45,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -7274,11 +7275,11 @@ private fun DarkReaderConfirmSheet(onConfirm: () -> Unit, onDismiss: () -> Unit)
                     shape = MaterialTheme.shapes.small
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.DarkMode,
-                            null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
+                        // 用 Dark Reader 自己的图标，用户一眼能认出是这个扩展在起作用
+                        Image(
+                            painter = painterResource(R.drawable.darkreader_icon),
+                            contentDescription = null,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                 }
