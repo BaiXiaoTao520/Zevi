@@ -101,7 +101,7 @@ class DownloadScheduler(private val context: Context) {
                 } catch (cleanupFailure: Exception) {
                     failure.addSuppressed(cleanupFailure)
                 } finally {
-                    deleteTarget(target)
+                    deleteTarget(context, target)
                 }
             }
             throw failure
@@ -130,7 +130,7 @@ class DownloadScheduler(private val context: Context) {
         val record = database.downloadDao().find(id) ?: return false
         if (!record.ownsTarget) return false
         val target = Uri.parse(record.targetUri)
-        if (target.scheme == "file" && runCatching { internalTarget(target) }.isFailure) return false
+        if (target.scheme == "file" && runCatching { internalTarget(context, target) }.isFailure) return false
         // 续传起点以「目标文件当前实际长度」为准，而不是数据库里的下载字节数：
         // 暂停时最后一小段可能还没写回记录，直接用记录值会漏掉那部分数据。
         // SAF（外部目录）同样能读到已有长度，只是写入方式不同（见 Worker 中的 "wa" 模式）。
@@ -156,7 +156,7 @@ class DownloadScheduler(private val context: Context) {
         val target = runCatching { database.downloadDao().find(id)?.takeIf { it.ownsTarget }?.targetUri?.let(Uri::parse) }.getOrNull()
         database.downloadDao().finishWithMessage(id, "cancelled", context.getString(R.string.dl_err_cancelled))
         workManager.cancelAllWorkByTag(id)
-        if (target != null) withContext(Dispatchers.IO) { deleteTarget(target) }
+        if (target != null) withContext(Dispatchers.IO) { deleteTarget(context, target) }
     }
 
     /**
@@ -168,7 +168,7 @@ class DownloadScheduler(private val context: Context) {
      */
     suspend fun delete(id: String, uri: String, deleteFile: Boolean) {
         workManager.cancelAllWorkByTag(id)
-        if (deleteFile) withContext(Dispatchers.IO) { deleteTarget(Uri.parse(uri)) }
+        if (deleteFile) withContext(Dispatchers.IO) { deleteTarget(context, Uri.parse(uri)) }
         database.downloadDao().delete(id)
     }
 
@@ -196,7 +196,7 @@ class DownloadScheduler(private val context: Context) {
                 )
             }.getOrNull() ?: return@withLock false
             // 旧记录已在入队时随新记录一起原子替换掉，这里只剩旧文件要清
-            if (record.ownsTarget) deleteTarget(Uri.parse(record.targetUri))
+            if (record.ownsTarget) deleteTarget(context, Uri.parse(record.targetUri))
             created.isNotBlank()
         }
     }
@@ -207,7 +207,7 @@ class DownloadScheduler(private val context: Context) {
             val protectedTargets = try {
                 database.downloadDao().pendingTargets().mapNotNull { value ->
                     val uri = Uri.parse(value)
-                    if (uri.scheme == "file") internalTarget(uri) else null
+                    if (uri.scheme == "file") internalTarget(context, uri) else null
                 }.toSet() + InternalDownloadFiles.activeTargets()
             } catch (error: CancellationException) {
                 throw error
@@ -226,28 +226,12 @@ class DownloadScheduler(private val context: Context) {
 
     /** 目标文件当前已写入的字节数；不存在或读不到时返回 0 */
     private fun existingSize(target: Uri): Long = if (target.scheme == "file") {
-        internalTarget(target).length()
+        internalTarget(context, target).length()
     } else {
         runCatching {
             context.contentResolver.openFileDescriptor(target, "r")?.use { it.statSize } ?: 0L
         }.getOrDefault(0L)
     }
-
-    /** 删除已写入的目标文件（内部 file:// 与外部 SAF 均支持） */
-    private fun deleteTarget(target: Uri) = runCatching {
-        if (target.scheme == "file") {
-            internalTarget(target).delete()
-        } else {
-            try {
-                DocumentsContract.deleteDocument(context.contentResolver, target)
-            } catch (_: Throwable) {
-                context.contentResolver.delete(target, null, null)
-            }
-        }
-    }
-
-    private fun internalTarget(target: Uri): File =
-        DownloadTarget.checkedFile(File(context.filesDir, "downloads"), File(target.path.orEmpty()))
 
     private fun createTargetUri(fileName: String, id: String, useExternalDirectory: Boolean, externalTreeUri: String): Pair<Uri, String> {
         require(DownloadTarget.isValidName(fileName)) { "Invalid download filename" }
@@ -271,6 +255,25 @@ class DownloadScheduler(private val context: Context) {
         else -> "application/octet-stream"
     }
 }
+
+/** Deletes an internal download or an SAF document, reporting whether deletion succeeded. */
+internal fun deleteTarget(context: Context, target: Uri): Boolean = runCatching {
+    when (target.scheme) {
+        "file" -> internalTarget(context, target).delete()
+        "content" -> {
+            val resolver = context.contentResolver
+            try {
+                DocumentsContract.deleteDocument(resolver, target)
+            } catch (_: Exception) {
+                resolver.delete(target, null, null) > 0
+            }
+        }
+        else -> false
+    }
+}.getOrDefault(false)
+
+private fun internalTarget(context: Context, target: Uri): File =
+    DownloadTarget.checkedFile(File(context.filesDir, "downloads"), File(target.path.orEmpty()))
 
 internal fun createInternalTarget(directory: File, targetName: String): File {
     DownloadTarget.create(directory, targetName)

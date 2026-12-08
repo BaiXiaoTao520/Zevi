@@ -114,6 +114,7 @@
     <string name="install_started">正在安装 %1$s</string>
     <string name="install_success">%1$s 安装成功</string>
     <string name="install_failed">%1$s 安装失败</string>
+    <string name="install_cleanup_failed">安装包未能自动删除，下载记录已保留。</string>
     <string name="s072">下载 %1$s</string>
     <string name="s073">下载完成，可直接安装；文件也已保存到「下载设置」指定的目录。</string>
     <string name="s074">下载失败</string>
@@ -399,7 +400,7 @@
     <string name="s342">使用系统动态颜色</string>
     <string name="s343">使用 GPU 合成图层（SurfaceView）提升滚动与动画流畅度；部分机型开启后耗电或发热较高，可关闭改用兼容渲染</string>
     <string name="auto_delete_package_title">自动删除安装包</string>
-    <string name="auto_delete_package_sub">安装成功后自动删除安装包并移除下载记录，仅对 APK 类文件生效</string>
+    <string name="auto_delete_package_sub">仅在通过 Root 静默安装成功后，自动删除安装包并移除下载记录。仅适用于 APK 类文件。</string>
     <string name="s344">下载设置</string>
     <string name="s345">查看下载进度与历史</string>
     <string name="s347">外部目录（未设置）</string>
@@ -755,8 +756,11 @@
     <string name="ad_block_count_hint">累计拦截的广告与追踪请求次数，数据来自内核的拦截记录</string>
     <string name="ad_block_count_hint_off">拦截已关闭，这里是此前的累计记录</string>
     <string name="notice_appshare_title">AppShare 下载说明</string>
+    <string name="notice_appshare_body">具体下载步骤：\n\n1. 点击页面中的“正式版”。\n2. 页面会跳转到蓝奏云。\n3. 在蓝奏云页面点击下载即可。\n\n建议使用电脑 UA 访问。手机端网页可能会提示开通会员才能下载。</string>
     <string name="notice_coolmonitor_title">CoolMonitor 网盘下载</string>
+    <string name="notice_coolmonitor_body">即将跳转至浏览器\n网盘商：蓝奏云\n提取码：1c37\n建议更换为电脑 UA 访问下载文件</string>
     <string name="notice_zhicode_title">ZhiCode 网盘下载</string>
+    <string name="notice_zhicode_body">即将跳转至浏览器\n网盘商：蓝奏云\n移动端网页可能提示需要开通会员，可在浏览器中切换为电脑 UA 模式后重试\n提取码：hbh9</string>
     <string name="notice_pan_download">网盘下载</string>
     <string name="engine_bing">必应</string>
     <string name="engine_yuanbao">元宝搜索</string>
