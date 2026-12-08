@@ -8,7 +8,6 @@ package com.zex.zexbrowse.download
 
 import android.content.Context
 import android.net.Uri
-import android.provider.DocumentsContract
 import androidx.documentfile.provider.DocumentFile
 import androidx.room.withTransaction
 import androidx.work.Data
@@ -233,18 +232,7 @@ class DownloadScheduler(private val context: Context) {
         }.getOrDefault(0L)
     }
 
-    /** 删除已写入的目标文件（内部 file:// 与外部 SAF 均支持） */
-    private fun deleteTarget(target: Uri) = runCatching {
-        if (target.scheme == "file") {
-            internalTarget(target).delete()
-        } else {
-            try {
-                DocumentsContract.deleteDocument(context.contentResolver, target)
-            } catch (_: Throwable) {
-                context.contentResolver.delete(target, null, null)
-            }
-        }
-    }
+    private fun deleteTarget(target: Uri) = runCatching { DownloadTarget.delete(context, target) }
 
     private fun internalTarget(target: Uri): File =
         DownloadTarget.checkedFile(File(context.filesDir, "downloads"), File(target.path.orEmpty()))

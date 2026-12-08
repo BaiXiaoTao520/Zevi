@@ -129,6 +129,7 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.ContactSupport
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
@@ -1855,6 +1856,7 @@ private fun PageContent(
             setColorTheme = { scope.launch { settingsStore.colorTheme(it) } },
             setCustomColor = { scope.launch { settingsStore.customColor(it) } },
             setRootSilentInstall = { scope.launch { settingsStore.rootSilentInstall(it) } },
+            setAutoDeleteInstalledPackage = { scope.launch { settingsStore.autoDeleteInstalledPackage(it) } },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onDownloadDirectory = { navigate(Page.DOWNLOAD_DIRECTORY) },
             onBack = goBack
@@ -2801,7 +2803,14 @@ private fun RecommendCategoryScreen(
             app = app,
             downloads = browserViewModel.downloads,
             downloadId = downloadId,
-            onInstall = { record -> installDownloadEntry(context, record, rootSilentInstall, scope) },
+            onInstall = { record ->
+                installDownloadEntry(context, record, rootSilentInstall, scope) {
+                    if (downloadId == record.id) {
+                        downloadingApp = null
+                        downloadId = null
+                    }
+                }
+            },
             onCancelDownload = {
                 // 按地址定位任务：记录 Id 可能还没回填，但地址一定是对的
                 browserViewModel.cancelAndRemoveDownloadByUrl(app.downloadUrl)
@@ -3307,7 +3316,7 @@ private fun BrowserNoticeDialog(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 Text(
-                    notice.content,
+                    stringResource(notice.content),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5334,7 +5343,8 @@ private fun installDownloadEntry(
     context: android.content.Context,
     item: DownloadEntity,
     rootSilentInstall: Boolean,
-    scope: kotlinx.coroutines.CoroutineScope
+    scope: kotlinx.coroutines.CoroutineScope,
+    onInstalled: () -> Unit = {}
 ) {
     if (!rootSilentInstall) {
         openDownload(context, item)
@@ -5349,6 +5359,31 @@ private fun installDownloadEntry(
             context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
             Toast.LENGTH_SHORT
         ).show()
+        if (result.isFailure) return@launch
+        onInstalled()
+
+        val autoDelete = runCatching {
+            SettingsStore(context).settings.first().autoDeleteInstalledPackage
+        }.getOrDefault(false)
+        if (autoDelete && isInstallableArchive(item.fileName)) {
+            val cleanedUp = try {
+                withContext(Dispatchers.IO) {
+                    if (!item.ownsTarget || !DownloadTarget.delete(context, Uri.parse(item.targetUri))) {
+                        return@withContext false
+                    }
+                    com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
+                    true
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (failure: Exception) {
+                android.util.Log.w("InstallDownload", "Could not complete automatic installer cleanup", failure)
+                false
+            }
+            if (!cleanedUp) {
+                Toast.makeText(context, R.string.install_cleanup_failed, Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }
 
@@ -7140,6 +7175,7 @@ private fun GeneralSettingsScreen(
     setColorTheme: (String) -> Unit,
     setCustomColor: (String) -> Unit,
     setRootSilentInstall: (Boolean) -> Unit,
+    setAutoDeleteInstalledPackage: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onDownloadDirectory: () -> Unit,
     onBack: () -> Unit
@@ -7199,6 +7235,15 @@ private fun GeneralSettingsScreen(
             )
         }
         item { SectionHeader(stringResource(R.string.s344)) }
+        item {
+            SwitchRow(
+                stringResource(R.string.auto_delete_package_title),
+                stringResource(R.string.auto_delete_package_sub),
+                settings.autoDeleteInstalledPackage,
+                setAutoDeleteInstalledPackage,
+                leading = Icons.Rounded.DeleteSweep
+            )
+        }
         item { SettingsNavCard(stringResource(R.string.s117), stringResource(R.string.s345), Icons.Default.Download, onDownloads, colorIndex = 0) }
         item { SettingsNavCard(stringResource(R.string.s194), downloadDirectoryLabel(context, settings), Icons.Rounded.Folder, onDownloadDirectory, colorIndex = 1) }
     }

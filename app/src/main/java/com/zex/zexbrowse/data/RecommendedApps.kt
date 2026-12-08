@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Construction
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -33,8 +34,8 @@ import com.zex.zexbrowse.R
 data class BrowserNotice(
     /** 弹窗标题（字符串资源，按当前语言显示） */
     @StringRes val title: Int,
-    /** 弹窗正文（换行分隔）；为第三方应用的下载说明，保留原文 */
-    val content: String,
+    /** 弹窗正文（字符串资源，按当前语言显示） */
+    @StringRes val content: Int,
     /** 确认按钮文案 */
     @StringRes val confirmLabel: Int
 )
@@ -100,11 +101,7 @@ val appShareRecommendation = RecommendedApp(
     category = RecommendCategory.STORE,
     browserNotice = BrowserNotice(
         title = R.string.notice_appshare_title,
-        content = "具体下载步骤：\n\n" +
-            "1. 点击页面中的“正式版”。\n" +
-            "2. 页面会跳转到蓝奏云。\n" +
-            "3. 在蓝奏云页面点击下载即可。\n\n" +
-            "建议使用电脑 UA 访问。手机端网页可能会提示开通会员才能下载。",
+        content = R.string.notice_appshare_body,
         confirmLabel = R.string.dl_open_browser
     ),
     description = """
@@ -232,6 +229,21 @@ val komiStoreRecommendation = RecommendedApp(
     """.trimIndent()
 )
 
+val zhiCodeRecommendation = RecommendedApp(
+    name = "ZhiCode",
+    version = "v1.1.0",
+    summary = "面向 Android 的编码 Agent 工作区",
+    downloadUrl = "https://wwbaa.lanzoup.com/iMnGh4iwkvpg",
+    icon = Icons.Rounded.Code,
+    category = RecommendCategory.TOOLS,
+    description = "在手机上打开项目、与 Agent 协作、编辑代码，并在同一工作区运行终端。",
+    browserNotice = BrowserNotice(
+        title = R.string.notice_zhicode_title,
+        content = R.string.notice_zhicode_body,
+        confirmLabel = R.string.notice_pan_download
+    )
+)
+
 val coolMonitorRecommendation = RecommendedApp(
     name = "CoolMonitor",
     version = "v5.3.2",
@@ -241,10 +253,7 @@ val coolMonitorRecommendation = RecommendedApp(
     category = RecommendCategory.TOOLS,
     browserNotice = BrowserNotice(
         title = R.string.notice_coolmonitor_title,
-        content = "即将跳转至浏览器\n" +
-            "网盘商：蓝奏云\n" +
-            "提取码：1c37\n" +
-            "建议更换为电脑 UA 访问下载文件",
+        content = R.string.notice_coolmonitor_body,
         confirmLabel = R.string.notice_pan_download
     ),
     description = "CoolMonitor 安卓设备健康监控诊断工具，实时监测CPU/电池温度、后台耗电应用、WiFi网络风险，支持App权限审计、垃圾营销通知过滤、电池健康评估，内置AI智能分析设备异常并给出优化建议，纯本地数据处理不上传隐私，无广告免费使用"
@@ -370,6 +379,7 @@ val recommendedApps = listOf(
     airhandRecommendation,
     starRingRecommendation,
     coolMonitorRecommendation,
+    zhiCodeRecommendation,
     twilightToolboxRecommendation,
     wearOsBoxRecommendation,
     aEmulatorRecommendation,
