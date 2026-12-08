@@ -2803,7 +2803,14 @@ private fun RecommendCategoryScreen(
             app = app,
             downloads = browserViewModel.downloads,
             downloadId = downloadId,
-            onInstall = { record -> installDownloadEntry(context, record, rootSilentInstall, scope) },
+            onInstall = { record ->
+                installDownloadEntry(context, record, rootSilentInstall, scope) {
+                    if (downloadId == record.id) {
+                        downloadingApp = null
+                        downloadId = null
+                    }
+                }
+            },
             onCancelDownload = {
                 // 按地址定位任务：记录 Id 可能还没回填，但地址一定是对的
                 browserViewModel.cancelAndRemoveDownloadByUrl(app.downloadUrl)
@@ -3309,7 +3316,7 @@ private fun BrowserNoticeDialog(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh
             ) {
                 Text(
-                    notice.content,
+                    stringResource(notice.content),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -5336,7 +5343,8 @@ private fun installDownloadEntry(
     context: android.content.Context,
     item: DownloadEntity,
     rootSilentInstall: Boolean,
-    scope: kotlinx.coroutines.CoroutineScope
+    scope: kotlinx.coroutines.CoroutineScope,
+    onInstalled: () -> Unit = {}
 ) {
     if (!rootSilentInstall) {
         openDownload(context, item)
@@ -5351,20 +5359,28 @@ private fun installDownloadEntry(
             context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
             Toast.LENGTH_SHORT
         ).show()
-        // 安装成功且开启「自动删除安装包」时，连同文件与下载记录一起清掉；
-        // 未安装、安装失败都不动，避免用户丢失安装包
-        if (result.isSuccess) {
-            val autoDelete = runCatching {
-                SettingsStore(context).settings.first().autoDeleteInstalledPackage
-            }.getOrDefault(false)
-            if (autoDelete) {
+        if (result.isFailure) return@launch
+        onInstalled()
+
+        val autoDelete = runCatching {
+            SettingsStore(context).settings.first().autoDeleteInstalledPackage
+        }.getOrDefault(false)
+        if (autoDelete && isInstallableArchive(item.fileName)) {
+            val cleanedUp = try {
                 withContext(Dispatchers.IO) {
-                    runCatching {
-                        val uri = android.net.Uri.parse(item.targetUri)
-                        if (uri.scheme == "file") uri.path?.let { java.io.File(it).delete() }
-                        com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
+                    if (!item.ownsTarget || !DownloadTarget.delete(context, Uri.parse(item.targetUri))) {
+                        return@withContext false
                     }
+                    com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
+                    true
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                false
+            }
+            if (!cleanedUp) {
+                Toast.makeText(context, R.string.install_cleanup_failed, Toast.LENGTH_LONG).show()
             }
         }
     }

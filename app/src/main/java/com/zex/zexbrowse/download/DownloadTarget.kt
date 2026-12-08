@@ -6,6 +6,9 @@
 
 package com.zex.zexbrowse.download
 
+import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import java.io.File
 
 internal object DownloadTarget {
@@ -16,6 +19,20 @@ internal object DownloadTarget {
     fun create(directory: File, name: String): File {
         require(isValidName(name)) { "Invalid download filename" }
         return checkedFile(directory, File(directory, name))
+    }
+
+    /** Delete a download source, reporting success only when the file or provider confirms it. */
+    fun delete(context: Context, target: Uri): Boolean = when (target.scheme) {
+        "file" -> checkedFile(File(context.filesDir, "downloads"), File(target.path.orEmpty())).delete()
+        "content" -> {
+            val resolver = context.contentResolver
+            try {
+                DocumentsContract.deleteDocument(resolver, target)
+            } catch (_: Exception) {
+                resolver.delete(target, null, null) > 0
+            }
+        }
+        else -> false
     }
 
     // Saved URIs may have been created by an older version. Resolve symlinks and

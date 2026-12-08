@@ -114,6 +114,7 @@
     <string name="install_started">正在安裝 %1$s</string>
     <string name="install_success">%1$s 安裝成功</string>
     <string name="install_failed">%1$s 安裝失敗</string>
+    <string name="install_cleanup_failed">無法清理安裝檔，請在下載記錄中管理。</string>
     <string name="s072">下載 %1$s</string>
     <string name="s073">下載完成，可直接安裝；檔案也已儲存到「下載設定」指定的目錄。</string>
     <string name="s074">下載失敗</string>
@@ -399,7 +400,7 @@
     <string name="s342">使用系統動態色彩</string>
     <string name="s343">使用 GPU 合成圖層（SurfaceView）提升捲動與動畫流暢度；部分機型開啟後耗電或發熱較高，可關閉改用相容轉譯</string>
     <string name="auto_delete_package_title">自動刪除安裝檔</string>
-    <string name="auto_delete_package_sub">安裝成功後自動刪除安裝檔並移除下載記錄，僅對 APK 類檔案生效</string>
+    <string name="auto_delete_package_sub">僅在 Root 靜默安裝成功後自動刪除安裝檔並移除下載記錄，僅對 APK 類檔案生效</string>
     <string name="s344">下載設定</string>
     <string name="s345">查看下載進度與紀錄</string>
     <string name="s347">外部目錄（未設定）</string>
@@ -755,8 +756,11 @@
     <string name="ad_block_count_hint">累計攔截的廣告與追蹤請求次數，資料來自核心的攔截記錄</string>
     <string name="ad_block_count_hint_off">攔截已關閉，這裡是先前的累計記錄</string>
     <string name="notice_appshare_title">AppShare 下載說明</string>
+    <string name="notice_appshare_body">下載步驟：\n\n1. 點選頁面中的「正式版」。\n2. 頁面會轉到藍奏雲。\n3. 在藍奏雲頁面點選下載即可。\n\n建議使用電腦版 UA 瀏覽。手機版網頁可能會提示開通會員才能下載。</string>
     <string name="notice_coolmonitor_title">CoolMonitor 網盤下載</string>
+    <string name="notice_coolmonitor_body">即將開啟瀏覽器\n網路硬碟：藍奏雲\n提取碼：1c37\n建議使用電腦版 UA 瀏覽並下載檔案</string>
     <string name="notice_zhicode_title">ZhiCode 網盤下載</string>
+    <string name="notice_zhicode_body">即將開啟瀏覽器\n網路硬碟：藍奏雲\n手機版網頁可能會提示開通會員，可在瀏覽器中切換為電腦版 UA 後重試\n提取碼：hbh9</string>
     <string name="notice_pan_download">網盤下載</string>
     <string name="engine_bing">Bing</string>
     <string name="engine_yuanbao">元寶搜尋</string>
