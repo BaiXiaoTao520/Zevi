@@ -114,7 +114,7 @@
     <string name="install_started">正在安装 %1$s</string>
     <string name="install_success">%1$s 安装成功</string>
     <string name="install_failed">%1$s 安装失败</string>
-    <string name="install_cleanup_failed">安装包未能自动删除，下载记录已保留。</string>
+    <string name="install_cleanup_failed">无法清理安装包，请在下载记录中管理。</string>
     <string name="s072">下载 %1$s</string>
     <string name="s073">下载完成，可直接安装；文件也已保存到「下载设置」指定的目录。</string>
     <string name="s074">下载失败</string>
@@ -400,7 +400,7 @@
     <string name="s342">使用系统动态颜色</string>
     <string name="s343">使用 GPU 合成图层（SurfaceView）提升滚动与动画流畅度；部分机型开启后耗电或发热较高，可关闭改用兼容渲染</string>
     <string name="auto_delete_package_title">自动删除安装包</string>
-    <string name="auto_delete_package_sub">仅在通过 Root 静默安装成功后，自动删除安装包并移除下载记录。仅适用于 APK 类文件。</string>
+    <string name="auto_delete_package_sub">仅在 Root 静默安装成功后自动删除安装包并移除下载记录，仅对 APK 类文件生效</string>
     <string name="s344">下载设置</string>
     <string name="s345">查看下载进度与历史</string>
     <string name="s347">外部目录（未设置）</string>

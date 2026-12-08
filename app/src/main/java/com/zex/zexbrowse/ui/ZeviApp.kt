@@ -301,7 +301,6 @@ import com.zex.zexbrowse.data.UpdateChecker
 import com.zex.zexbrowse.data.ReleaseInfo
 import com.zex.zexbrowse.download.DownloadFileName
 import com.zex.zexbrowse.download.DownloadTarget
-import com.zex.zexbrowse.download.deleteTarget
 import com.zex.zexbrowse.download.originalFileName
 import com.zex.zexbrowse.util.DebugInfo
 import com.zex.zexbrowse.util.DebugSettingsSnapshot
@@ -5366,21 +5365,23 @@ private fun installDownloadEntry(
         val autoDelete = runCatching {
             SettingsStore(context).settings.first().autoDeleteInstalledPackage
         }.getOrDefault(false)
-        if (autoDelete && item.ownsTarget) {
-            val cleanedUp = withContext(Dispatchers.IO) {
-                if (!deleteTarget(context, Uri.parse(item.targetUri))) return@withContext false
-                try {
+        if (autoDelete && isInstallableArchive(item.fileName)) {
+            val cleanedUp = try {
+                withContext(Dispatchers.IO) {
+                    if (!item.ownsTarget || !DownloadTarget.delete(context, Uri.parse(item.targetUri))) {
+                        return@withContext false
+                    }
                     com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
                     true
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (failure: Exception) {
-                    android.util.Log.w("InstallDownload", "Could not remove the download record", failure)
-                    false
                 }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (failure: Exception) {
+                android.util.Log.w("InstallDownload", "Could not complete automatic installer cleanup", failure)
+                false
             }
             if (!cleanedUp) {
-                Toast.makeText(context, context.getString(R.string.install_cleanup_failed), Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, R.string.install_cleanup_failed, Toast.LENGTH_LONG).show()
             }
         }
     }
