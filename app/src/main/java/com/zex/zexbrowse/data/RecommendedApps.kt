@@ -12,6 +12,7 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.Brush
 import androidx.compose.material.icons.rounded.Chat
 import androidx.compose.material.icons.rounded.Construction
+import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Computer
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.MonitorHeart
@@ -232,6 +233,24 @@ val komiStoreRecommendation = RecommendedApp(
     """.trimIndent()
 )
 
+val zhiCodeRecommendation = RecommendedApp(
+    name = "ZhiCode",
+    version = "v1.1.0",
+    summary = "面向 Android 的编码 Agent 工作区",
+    downloadUrl = "https://wwbaa.lanzoup.com/iMnGh4iwkvpg",
+    icon = Icons.Rounded.Code,
+    category = RecommendCategory.TOOLS,
+    description = "在手机上打开项目、与 Agent 协作、编辑代码，并在同一工作区运行终端。",
+    browserNotice = BrowserNotice(
+        title = R.string.notice_zhicode_title,
+        content = "即将跳转至浏览器\n" +
+            "网盘商：蓝奏云\n" +
+            "移动端网页可能提示需要开通会员，可在浏览器中切换为电脑 UA 模式后重试\n" +
+            "提取码：hbh9",
+        confirmLabel = R.string.notice_pan_download
+    )
+)
+
 val coolMonitorRecommendation = RecommendedApp(
     name = "CoolMonitor",
     version = "v5.3.2",
@@ -370,6 +389,7 @@ val recommendedApps = listOf(
     airhandRecommendation,
     starRingRecommendation,
     coolMonitorRecommendation,
+    zhiCodeRecommendation,
     twilightToolboxRecommendation,
     wearOsBoxRecommendation,
     aEmulatorRecommendation,

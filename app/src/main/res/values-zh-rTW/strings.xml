@@ -398,6 +398,8 @@
     <string name="s341">主題設定</string>
     <string name="s342">使用系統動態色彩</string>
     <string name="s343">使用 GPU 合成圖層（SurfaceView）提升捲動與動畫流暢度；部分機型開啟後耗電或發熱較高，可關閉改用相容轉譯</string>
+    <string name="auto_delete_package_title">自動刪除安裝檔</string>
+    <string name="auto_delete_package_sub">安裝成功後自動刪除安裝檔並移除下載記錄，僅對 APK 類檔案生效</string>
     <string name="s344">下載設定</string>
     <string name="s345">查看下載進度與紀錄</string>
     <string name="s347">外部目錄（未設定）</string>
@@ -754,6 +756,7 @@
     <string name="ad_block_count_hint_off">攔截已關閉，這裡是先前的累計記錄</string>
     <string name="notice_appshare_title">AppShare 下載說明</string>
     <string name="notice_coolmonitor_title">CoolMonitor 網盤下載</string>
+    <string name="notice_zhicode_title">ZhiCode 網盤下載</string>
     <string name="notice_pan_download">網盤下載</string>
     <string name="engine_bing">Bing</string>
     <string name="engine_yuanbao">元寶搜尋</string>

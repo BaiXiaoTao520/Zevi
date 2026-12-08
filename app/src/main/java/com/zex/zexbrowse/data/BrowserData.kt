@@ -178,6 +178,8 @@ data class BrowserSettings(
     val forceDarkWeb: Boolean = false,
     /** Root 静默安装：仅对 APK 家族的安装包生效，开启前必须确认设备已有 root */
     val rootSilentInstall: Boolean = false,
+    /** 安装成功后自动删除安装包并移除下载记录，仅对 APK 家族生效 */
+    val autoDeleteInstalledPackage: Boolean = false,
     val cookiesEnabled: Boolean = true,
     val userAgentMode: String = "geckoview",
     val customUserAgentTitle: String = "自定义",
@@ -267,6 +269,7 @@ class SettingsStore(private val context: Context) {
     private val modeKey = stringPreferencesKey("theme_mode")
     private val forceDarkWebKey = booleanPreferencesKey("force_dark_web")
     private val rootSilentInstallKey = booleanPreferencesKey("root_silent_install")
+    private val autoDeleteInstalledPackageKey = booleanPreferencesKey("auto_delete_installed_package")
     private val userAgentModeKey = stringPreferencesKey("user_agent_mode")
     private val customUserAgentTitleKey = stringPreferencesKey("custom_user_agent_title")
     private val customUserAgentKey = stringPreferencesKey("custom_user_agent")
@@ -309,6 +312,7 @@ class SettingsStore(private val context: Context) {
             darkMode = preferences[modeKey] ?: "system",
             forceDarkWeb = preferences[forceDarkWebKey] ?: false,
             rootSilentInstall = preferences[rootSilentInstallKey] ?: false,
+            autoDeleteInstalledPackage = preferences[autoDeleteInstalledPackageKey] ?: false,
             cookiesEnabled = preferences[cookiesKey] ?: true,
             userAgentMode = preferences[userAgentModeKey] ?: "geckoview",
             customUserAgentTitle = preferences[customUserAgentTitleKey] ?: "自定义",
@@ -361,6 +365,7 @@ class SettingsStore(private val context: Context) {
     suspend fun mode(value: String) = update { it[modeKey] = value }
     suspend fun forceDarkWeb(value: Boolean) = update { it[forceDarkWebKey] = value }
     suspend fun rootSilentInstall(value: Boolean) = update { it[rootSilentInstallKey] = value }
+    suspend fun autoDeleteInstalledPackage(value: Boolean) = update { it[autoDeleteInstalledPackageKey] = value }
     suspend fun quickSites(value: String) = update { it[quickSitesKey] = value }
     suspend fun cookies(value: Boolean) = update { it[cookiesKey] = value }
     suspend fun userAgentMode(value: String) = update { it[userAgentModeKey] = value }

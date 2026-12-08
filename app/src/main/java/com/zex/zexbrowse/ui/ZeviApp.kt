@@ -129,6 +129,7 @@ import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.ContactSupport
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Info
@@ -1855,6 +1856,7 @@ private fun PageContent(
             setColorTheme = { scope.launch { settingsStore.colorTheme(it) } },
             setCustomColor = { scope.launch { settingsStore.customColor(it) } },
             setRootSilentInstall = { scope.launch { settingsStore.rootSilentInstall(it) } },
+            setAutoDeleteInstalledPackage = { scope.launch { settingsStore.autoDeleteInstalledPackage(it) } },
             onDownloads = { navigate(Page.DOWNLOADS) },
             onDownloadDirectory = { navigate(Page.DOWNLOAD_DIRECTORY) },
             onBack = goBack
@@ -5349,6 +5351,22 @@ private fun installDownloadEntry(
             context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
             Toast.LENGTH_SHORT
         ).show()
+        // 安装成功且开启「自动删除安装包」时，连同文件与下载记录一起清掉；
+        // 未安装、安装失败都不动，避免用户丢失安装包
+        if (result.isSuccess) {
+            val autoDelete = runCatching {
+                SettingsStore(context).settings.first().autoDeleteInstalledPackage
+            }.getOrDefault(false)
+            if (autoDelete) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        val uri = android.net.Uri.parse(item.targetUri)
+                        if (uri.scheme == "file") uri.path?.let { java.io.File(it).delete() }
+                        com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -7140,6 +7158,7 @@ private fun GeneralSettingsScreen(
     setColorTheme: (String) -> Unit,
     setCustomColor: (String) -> Unit,
     setRootSilentInstall: (Boolean) -> Unit,
+    setAutoDeleteInstalledPackage: (Boolean) -> Unit,
     onDownloads: () -> Unit,
     onDownloadDirectory: () -> Unit,
     onBack: () -> Unit
@@ -7199,6 +7218,15 @@ private fun GeneralSettingsScreen(
             )
         }
         item { SectionHeader(stringResource(R.string.s344)) }
+        item {
+            SwitchRow(
+                stringResource(R.string.auto_delete_package_title),
+                stringResource(R.string.auto_delete_package_sub),
+                settings.autoDeleteInstalledPackage,
+                setAutoDeleteInstalledPackage,
+                leading = Icons.Rounded.DeleteSweep
+            )
+        }
         item { SettingsNavCard(stringResource(R.string.s117), stringResource(R.string.s345), Icons.Default.Download, onDownloads, colorIndex = 0) }
         item { SettingsNavCard(stringResource(R.string.s194), downloadDirectoryLabel(context, settings), Icons.Rounded.Folder, onDownloadDirectory, colorIndex = 1) }
     }
