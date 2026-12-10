@@ -2528,12 +2528,18 @@ private fun DocumentPromptHost(viewModel: BrowserViewModel) {
     DisposableEffect(viewModel) {
         val fileHandler: (Array<out String>?, Boolean, (Array<Uri>?) -> Unit) -> Unit =
             { mimeTypes, multiple, callback ->
-                if (filePickerCallback != null) {
-                    callback(null)
-                } else {
-                    val mimes = mimeTypes?.toList()?.takeIf { it.isNotEmpty() }?.toTypedArray() ?: arrayOf("*/*")
-                    filePickerCallback = callback
+                // 上一次请求若没正常收尾，先把它置空再处理本次请求：
+                // 直接丢弃新请求会让网页点了上传却毫无反应
+                filePickerCallback?.invoke(null)
+                val mimes = mimeTypes?.toList()?.takeIf { it.isNotEmpty() }?.toTypedArray() ?: arrayOf("*/*")
+                filePickerCallback = callback
+                // 启动选择器可能失败（例如前台 Activity 不可用），失败时立刻回传空，
+                // 避免回调一直挂着导致后续请求全部失效
+                runCatching {
                     if (multiple) filePickerMultiple.launch(mimes) else filePickerSingle.launch(mimes)
+                }.onFailure {
+                    filePickerCallback = null
+                    callback(null)
                 }
             }
         val choiceHandler: (ChoicePromptData, (Set<Int>?) -> Unit) -> Unit = { data, callback ->
@@ -5475,7 +5481,6 @@ private suspend fun installLocalApkWithRoot(
     file: java.io.File,
     displayName: String
 ) {
-    Toast.makeText(context, context.getString(R.string.install_started, displayName), Toast.LENGTH_SHORT).show()
     val result = withContext(Dispatchers.IO) { RootInstaller.install(context, file) }
     Toast.makeText(
         context,
