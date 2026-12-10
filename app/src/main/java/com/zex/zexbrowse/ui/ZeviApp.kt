@@ -4585,12 +4585,20 @@ private fun BrowserScreen(
                     stringResource(R.string.install_in_progress_title),
                     style = MaterialTheme.typography.titleMedium
                 )
-                Text(
-                    name,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                // 文件名放在内容区，作为安装对象的具体说明，不占标题行
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
                 TextButton(
                     onClick = { viewModel.setInstalling(null) },
                     modifier = Modifier.align(Alignment.End)
