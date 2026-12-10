@@ -13,6 +13,7 @@ import android.os.SystemClock
 import androidx.annotation.MainThread
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.zex.zexbrowse.data.DownloadEntity
 import com.zex.zexbrowse.BuildConfig
 import com.zex.zexbrowse.CrashReporter
 import com.zex.zexbrowse.R
@@ -343,6 +344,22 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _darkReaderSession.value = null
         session?.let { runCatching { it.close() } }
         selected?.let { tab -> runCatching { runtime.webExtensionController.setTabActive(tab.session, true) } }
+    }
+
+    class InstallProgress(val name: String)
+
+    private val _installing = MutableStateFlow<InstallProgress?>(null)
+    val installing = _installing.asStateFlow()
+
+    // One result is outstanding at a time for the shared system installer launcher.
+    internal data class SystemInstall(val item: DownloadEntity, val progress: InstallProgress)
+    internal var pendingSystemInstall: SystemInstall? = null
+
+    fun beginInstalling(name: String): InstallProgress =
+        InstallProgress(name).also { _installing.value = it }
+
+    fun finishInstalling(attempt: InstallProgress) {
+        _installing.compareAndSet(attempt, null)
     }
 
     fun newTab(incognito: Boolean = false, initialUrl: String? = null): GeckoSession {

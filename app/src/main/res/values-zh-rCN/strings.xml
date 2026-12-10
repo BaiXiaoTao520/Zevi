@@ -111,6 +111,7 @@
     <string name="install_sheet_title">安装（%1$s）</string>
     <string name="install_sheet_body">你确定要安装此应用吗？</string>
     <string name="install_button">安装</string>
+    <string name="install_in_progress_title">正在安装</string>
     <string name="install_started">正在安装 %1$s</string>
     <string name="install_success">%1$s 安装成功</string>
     <string name="install_failed">%1$s 安装失败</string>
@@ -400,7 +401,7 @@
     <string name="s342">使用系统动态颜色</string>
     <string name="s343">使用 GPU 合成图层（SurfaceView）提升滚动与动画流畅度；部分机型开启后耗电或发热较高，可关闭改用兼容渲染</string>
     <string name="auto_delete_package_title">自动删除安装包</string>
-    <string name="auto_delete_package_sub">仅在 Root 静默安装成功后自动删除安装包并移除下载记录，仅对 APK 类文件生效</string>
+    <string name="auto_delete_package_sub">安装完成后自动删除安装包，仅对 APK 类文件生效</string>
     <string name="s344">下载设置</string>
     <string name="s345">查看下载进度与历史</string>
     <string name="s347">外部目录（未设置）</string>

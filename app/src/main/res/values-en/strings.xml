@@ -111,6 +111,7 @@
     <string name="install_sheet_title">Install (%1$s)</string>
     <string name="install_sheet_body">Are you sure you want to install this app?</string>
     <string name="install_button">Install</string>
+    <string name="install_in_progress_title">Installing</string>
     <string name="install_started">Installing %1$s</string>
     <string name="install_success">%1$s installed</string>
     <string name="install_failed">%1$s failed to install</string>
@@ -400,7 +401,7 @@
     <string name="s342">Use the system\'s dynamic color</string>
     <string name="s343">Use GPU composition (SurfaceView) for smoother scrolling and animation. On some devices this increases power use or heat; turn it off to use the compatible renderer.</string>
     <string name="auto_delete_package_title">Delete installer after install</string>
-    <string name="auto_delete_package_sub">Automatically removes the downloaded package and its record only after a successful root silent installation. Applies to APK-type files only.</string>
+    <string name="auto_delete_package_sub">Removes the package automatically after installation. Applies to APK-type files only.</string>
     <string name="s344">Downloads</string>
     <string name="s345">View download progress and history</string>
     <string name="s347">External folder (not set)</string>
