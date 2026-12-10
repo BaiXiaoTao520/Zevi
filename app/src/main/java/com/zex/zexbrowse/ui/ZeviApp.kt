@@ -4572,8 +4572,10 @@ private fun BrowserScreen(
     val installingName by viewModel.installingName.collectAsState()
     installingName?.let { name ->
         ModalBottomSheet(
-            onDismissRequest = { viewModel.setInstalling(null) },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            // 安装进行中不让误触关闭：点外部、下滑都不收起，只留「取消」按钮
+            onDismissRequest = {},
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetGesturesEnabled = false
         ) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
