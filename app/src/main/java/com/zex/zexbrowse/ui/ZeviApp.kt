@@ -5347,6 +5347,8 @@ private fun installDownloadEntry(
     onInstalled: () -> Unit = {}
 ) {
     if (!rootSilentInstall) {
+        // 系统安装器不回传结果，改用「包已安装」广播判断成功后再清理
+        scheduleCleanupAfterSystemInstall(context, item, scope)
         openDownload(context, item)
         return
     }
@@ -5384,6 +5386,54 @@ private fun installDownloadEntry(
                 Toast.makeText(context, R.string.install_cleanup_failed, Toast.LENGTH_LONG).show()
             }
         }
+    }
+}
+
+/**
+ * 非 root 场景下等待系统安装完成后再删除安装包。
+ *
+ * 系统安装器不会回传结果，这里监听 ACTION_PACKAGE_ADDED：
+ * 只有目标包真的装上去了才清理文件与下载记录，用户取消或安装失败都不会动。
+ */
+private fun scheduleCleanupAfterSystemInstall(
+    context: android.content.Context,
+    item: DownloadEntity,
+    scope: kotlinx.coroutines.CoroutineScope
+) {
+    val source = Uri.parse(item.targetUri)
+    val path = if (source.scheme == "file") source.path else null
+    if (path.isNullOrBlank() || !isInstallableArchive(item.fileName)) return
+    val packageName = runCatching {
+        context.packageManager.getPackageArchiveInfo(path, 0)?.packageName
+    }.getOrNull() ?: return
+    val appContext = context.applicationContext
+    val receiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
+            if (intent?.data?.schemeSpecificPart != packageName) return
+            runCatching { appContext.unregisterReceiver(this) }
+            scope.launch {
+                val autoDelete = runCatching {
+                    SettingsStore(appContext).settings.first().autoDeleteInstalledPackage
+                }.getOrDefault(false)
+                if (!autoDelete) return@launch
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        if (item.ownsTarget) DownloadTarget.delete(appContext, Uri.parse(item.targetUri))
+                        com.zex.zexbrowse.data.BrowserDatabase.create(appContext).downloadDao().delete(item.id)
+                    }
+                }
+            }
+        }
+    }
+    val filter = android.content.IntentFilter(android.content.Intent.ACTION_PACKAGE_ADDED)
+        .apply { addDataScheme("package") }
+    runCatching {
+        androidx.core.content.ContextCompat.registerReceiver(
+            appContext,
+            receiver,
+            filter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 }
 

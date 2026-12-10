@@ -400,7 +400,7 @@
     <string name="s342">使用系统动态颜色</string>
     <string name="s343">使用 GPU 合成图层（SurfaceView）提升滚动与动画流畅度；部分机型开启后耗电或发热较高，可关闭改用兼容渲染</string>
     <string name="auto_delete_package_title">自动删除安装包</string>
-    <string name="auto_delete_package_sub">仅在 Root 静默安装成功后自动删除安装包并移除下载记录，仅对 APK 类文件生效</string>
+    <string name="auto_delete_package_sub">安装完成后自动删除安装包，仅对 APK 类文件生效</string>
     <string name="s344">下载设置</string>
     <string name="s345">查看下载进度与历史</string>
     <string name="s347">外部目录（未设置）</string>
