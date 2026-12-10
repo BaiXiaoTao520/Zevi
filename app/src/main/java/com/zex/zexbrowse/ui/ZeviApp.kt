@@ -9,9 +9,12 @@
 package com.zex.zexbrowse.ui
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.ActivityNotFoundException
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.SystemClock
@@ -268,6 +271,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import com.zex.zexbrowse.AppLocale
@@ -1051,6 +1055,26 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
     val browserViewModel: BrowserViewModel = viewModel()
     browserViewModel.securityMode = settings.securityMode
     browserViewModel.syncSettings(settings)
+    val systemInstaller = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val install = browserViewModel.pendingSystemInstall ?: return@rememberLauncherForActivityResult
+        browserViewModel.pendingSystemInstall = null
+        browserViewModel.finishInstalling(install.progress)
+        if (result.resultCode == Activity.RESULT_OK || result.resultCode == Activity.RESULT_FIRST_USER) {
+            val message = if (result.resultCode == Activity.RESULT_OK) R.string.install_success else R.string.install_failed
+            Toast.makeText(context, context.getString(message, install.progress.name), Toast.LENGTH_SHORT).show()
+        }
+        if (result.resultCode == Activity.RESULT_OK) {
+            val appContext = context.applicationContext
+            browserViewModel.viewModelScope.launch { cleanUpInstalledDownload(appContext, install.item) }
+        }
+    }
+    val onInstallDownload: (DownloadEntity, () -> Unit) -> Unit = { item, onInstalled ->
+        installDownloadEntry(
+            context, item, settings.rootSilentInstall, settings.autoDeleteInstalledPackage, scope, browserViewModel,
+            launchSystemInstaller = { systemInstaller.launch(it) },
+            onInstalled = onInstalled
+        )
+    }
     val localNetworkPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     // 默认浏览器角色请求：结果由 ON_RESUME 时的 isAppDefaultBrowser 重新检测，这里无需处理返回值
     val defaultBrowserRoleLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
@@ -1515,7 +1539,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
-                                                    scope = scope,
+                                onInstallDownload = onInstallDownload,
+                                scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
                                 requestDefaultBrowser = requestDefaultBrowser,
@@ -1603,6 +1628,7 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                                 searchHistory = settings.searchHistory,
                                 settingsStore = settingsStore,
                                 browserViewModel = browserViewModel,
+                                onInstallDownload = onInstallDownload,
                                 scope = scope,
                                 context = context,
                                 isDefaultBrowser = isDefaultBrowser,
@@ -1686,6 +1712,8 @@ fun ZeviApp(incomingUrl: String? = null, incomingUrlSeq: Long = 0L, onIncomingUr
                     dismissButton = { dismiss -> TextButton(onClick = dismiss) { Text(stringResource(R.string.s041)) } }
                 )
             }
+            InstallProgressSheet(browserViewModel)
+
             // 网页请求麦克风且策略为「每次询问」时：按站点询问并记住选择。
             // 允许时若系统尚未授权，则转为系统询问（保留 pendingMicCallback，交给 launcher 回传结果）。
             val micSite = pendingMicSite
@@ -1734,6 +1762,7 @@ private fun PageContent(
     searchHistory: List<String>,
     settingsStore: SettingsStore,
     browserViewModel: BrowserViewModel,
+    onInstallDownload: (DownloadEntity, () -> Unit) -> Unit,
     scope: kotlinx.coroutines.CoroutineScope,
     context: Context,
     isDefaultBrowser: Boolean,
@@ -1772,7 +1801,7 @@ private fun PageContent(
         )
         Page.APP_RECOMMENDATIONS -> AppRecommendationsScreen(
             browserViewModel = browserViewModel,
-            rootSilentInstall = settings.rootSilentInstall,
+            onInstallDownload = onInstallDownload,
             onBack = goBack
         )
         Page.INCOGNITO -> IncognitoHomeScreen(
@@ -1938,7 +1967,7 @@ private fun PageContent(
         Page.NOTIFICATION -> NotificationSettingsScreen(onBack = goBack)
         Page.DOWNLOADS -> DownloadsScreen(
             viewModel = browserViewModel,
-            rootSilentInstall = settings.rootSilentInstall,
+            onInstallDownload = onInstallDownload,
             onBack = goBack
         )
         Page.BOOKMARKS -> BookmarksScreen(
@@ -2584,7 +2613,11 @@ private enum class RecommendScreenState { LOADING, OFFLINE, READY }
  */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, rootSilentInstall: Boolean, onBack: () -> Unit) {
+private fun AppRecommendationsScreen(
+    browserViewModel: BrowserViewModel,
+    onInstallDownload: (DownloadEntity, () -> Unit) -> Unit,
+    onBack: () -> Unit
+) {
     // 当前打开的分类；为 null 时展示分类卡片列表
     var openCategory by remember { mutableStateOf<RecommendCategory?>(null) }
     // 屏幕状态：加载中 / 不通 / 已就绪
@@ -2605,7 +2638,7 @@ private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, rootSil
         RecommendCategoryScreen(
             category = category,
             browserViewModel = browserViewModel,
-            rootSilentInstall = rootSilentInstall,
+            onInstallDownload = onInstallDownload,
             onBack = { openCategory = null }
         )
         return
@@ -2740,11 +2773,10 @@ private fun AppRecommendationsScreen(browserViewModel: BrowserViewModel, rootSil
 private fun RecommendCategoryScreen(
     category: RecommendCategory,
     browserViewModel: BrowserViewModel,
-    rootSilentInstall: Boolean,
+    onInstallDownload: (DownloadEntity, () -> Unit) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     var detail by remember { mutableStateOf<RecommendedApp?>(null) }
     var downloadingApp by remember { mutableStateOf<RecommendedApp?>(null) }
     var downloadId by remember { mutableStateOf<String?>(null) }
@@ -2810,7 +2842,7 @@ private fun RecommendCategoryScreen(
             downloads = browserViewModel.downloads,
             downloadId = downloadId,
             onInstall = { record ->
-                installDownloadEntry(context, record, rootSilentInstall, scope, browserViewModel::setInstalling) {
+                onInstallDownload(record) {
                     if (downloadId == record.id) {
                         downloadingApp = null
                         downloadId = null
@@ -4568,55 +4600,6 @@ private fun BrowserScreen(
     // 正在展示的护盾说明
     var securityDetail by remember { mutableStateOf<Pair<String, SecurityScanner.RiskAssessment>?>(null) }
     DocumentPromptHost(viewModel)
-    // 安装进行中的面板：安装器是异步的，这里用不确定态进度条表示「正在进行」
-    val installingName by viewModel.installingName.collectAsState()
-    installingName?.let { name ->
-        ModalBottomSheet(
-            // 安装进行中不让误触关闭：点外部、下滑都不收起，只留「取消」按钮
-            onDismissRequest = {},
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-            sheetGesturesEnabled = false
-        ) {
-            Column(
-                Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Download,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        stringResource(R.string.install_in_progress_title),
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                }
-                // 文件名放在进度条上方，先说明装的是哪个包
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    Text(
-                        name,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                TextButton(
-                    onClick = { viewModel.setInstalling(null) },
-                    modifier = Modifier.align(Alignment.End)
-                ) {
-                    Text(stringResource(R.string.s071))
-                }
-            }
-        }
-    }
     DisposableEffect(viewModel) {
         val alertHandler: (AlertPromptData, (Boolean, String?) -> Unit) -> Unit = { data, callback ->
             finishAlert(false, null)
@@ -5148,9 +5131,12 @@ private fun TabOverview(viewModel: BrowserViewModel, incognitoOnly: Boolean, inc
 }
 
 @Composable
-private fun DownloadsScreen(viewModel: BrowserViewModel, rootSilentInstall: Boolean, onBack: () -> Unit) {
+private fun DownloadsScreen(
+    viewModel: BrowserViewModel,
+    onInstallDownload: (DownloadEntity, () -> Unit) -> Unit,
+    onBack: () -> Unit
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val downloads by viewModel.downloads.collectAsState(initial = emptyList())
     // 待确认安装的条目：APK 家族的文件点开时先弹面板确认，不直接拉起安装器
     var installTarget by remember { mutableStateOf<DownloadEntity?>(null) }
@@ -5234,7 +5220,7 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, rootSilentInstall: Bool
         val name = originalFileName(item.fileName, item.id)
         InstallConfirmSheet(
             name = name,
-            onConfirm = { installDownloadEntry(context, item, rootSilentInstall, scope, viewModel::setInstalling) },
+            onConfirm = { onInstallDownload(item) {} },
             onDismiss = { installTarget = null }
         )
     }
@@ -5388,115 +5374,161 @@ private fun HistoryScreen(viewModel: BrowserViewModel, hasSearchHistory: Boolean
     }
 }
 
-/**
- * 安装一条下载记录里的文件。
- *
- * 开了 Root 静默安装就直接走 pm（支持 content:// 与拆分包），
- * 没开则交给系统安装器——系统不回传结果，所以只能提示「正在安装」。
- */
-private fun installDownloadEntry(
-    context: android.content.Context,
-    item: DownloadEntity,
-    rootSilentInstall: Boolean,
-    scope: kotlinx.coroutines.CoroutineScope,
-    onInstalling: (String?) -> Unit = {},
-    onInstalled: () -> Unit = {}
-) {
-    val name = originalFileName(item.fileName, item.id)
-    if (!rootSilentInstall) {
-        // 系统安装器不回传结果，改用「包已安装」广播判断成功后再清理
-        scheduleCleanupAfterSystemInstall(context, item, scope)
-        // 系统安装器接管后由系统界面显示进度，这里短暂显示后收起，避免一直挂着
-        onInstalling(name)
-        scope.launch {
-            kotlinx.coroutines.delay(1500)
-            onInstalling(null)
-        }
-        openDownload(context, item)
-        return
-    }
-    scope.launch {
-        onInstalling(name)
-        val result = withContext(Dispatchers.IO) { installDownloadWithRoot(context, item) }
-        Toast.makeText(
-            context,
-            context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
-            Toast.LENGTH_SHORT
-        ).show()
-        onInstalling(null)
-        if (result.isFailure) return@launch
-        onInstalled()
-
-        val autoDelete = runCatching {
-            SettingsStore(context).settings.first().autoDeleteInstalledPackage
-        }.getOrDefault(false)
-        if (autoDelete && isInstallableArchive(item.fileName)) {
-            val cleanedUp = try {
-                withContext(Dispatchers.IO) {
-                    if (!item.ownsTarget || !DownloadTarget.delete(context, Uri.parse(item.targetUri))) {
-                        return@withContext false
-                    }
-                    com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
-                    true
+@Composable
+private fun InstallProgressSheet(viewModel: BrowserViewModel) {
+    // 安装进行中的面板：安装器是异步的，这里用不确定态进度条表示「正在进行」
+    val installing by viewModel.installing.collectAsState()
+    installing?.let { attempt ->
+        ModalBottomSheet(
+            // 安装进行中不让误触关闭：点外部、下滑都不收起，只留「取消」按钮
+            onDismissRequest = {},
+            sheetState = rememberModalBottomSheetState(
+                skipPartiallyExpanded = true,
+                confirmValueChange = { it != SheetValue.Hidden }
+            ),
+            sheetGesturesEnabled = false
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(R.string.install_in_progress_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (failure: Exception) {
-                android.util.Log.w("InstallDownload", "Could not complete automatic installer cleanup", failure)
-                false
-            }
-            if (!cleanedUp) {
-                Toast.makeText(context, R.string.install_cleanup_failed, Toast.LENGTH_LONG).show()
+                // 文件名放在进度条上方，先说明装的是哪个包
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Text(
+                        attempt.name,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                TextButton(
+                    onClick = { viewModel.finishInstalling(attempt) },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(stringResource(R.string.s071))
+                }
             }
         }
     }
 }
 
-/**
- * 非 root 场景下等待系统安装完成后再删除安装包。
- *
- * 系统安装器不会回传结果，这里监听 ACTION_PACKAGE_ADDED：
- * 只有目标包真的装上去了才清理文件与下载记录，用户取消或安装失败都不会动。
- */
-private fun scheduleCleanupAfterSystemInstall(
-    context: android.content.Context,
+private fun installDownloadEntry(
+    context: Context,
     item: DownloadEntity,
-    scope: kotlinx.coroutines.CoroutineScope
+    rootSilentInstall: Boolean,
+    autoDeleteInstalledPackage: Boolean,
+    scope: kotlinx.coroutines.CoroutineScope,
+    viewModel: BrowserViewModel,
+    launchSystemInstaller: (Intent) -> Unit,
+    onInstalled: () -> Unit
 ) {
-    val source = Uri.parse(item.targetUri)
-    val path = if (source.scheme == "file") source.path else null
-    if (path.isNullOrBlank() || !isInstallableArchive(item.fileName)) return
-    val packageName = runCatching {
-        context.packageManager.getPackageArchiveInfo(path, 0)?.packageName
-    }.getOrNull() ?: return
-    val appContext = context.applicationContext
-    val receiver = object : android.content.BroadcastReceiver() {
-        override fun onReceive(receiverContext: android.content.Context?, intent: android.content.Intent?) {
-            if (intent?.data?.schemeSpecificPart != packageName) return
-            runCatching { appContext.unregisterReceiver(this) }
-            scope.launch {
-                val autoDelete = runCatching {
-                    SettingsStore(appContext).settings.first().autoDeleteInstalledPackage
-                }.getOrDefault(false)
-                if (!autoDelete) return@launch
-                withContext(Dispatchers.IO) {
-                    runCatching {
-                        if (item.ownsTarget) DownloadTarget.delete(appContext, Uri.parse(item.targetUri))
-                        com.zex.zexbrowse.data.BrowserDatabase.create(appContext).downloadDao().delete(item.id)
-                    }
+    if (!rootSilentInstall && viewModel.pendingSystemInstall != null) return
+    scope.launch {
+        val name = originalFileName(item.fileName, item.id)
+        val attempt = viewModel.beginInstalling(name)
+        try {
+            if (!rootSilentInstall) {
+                // Give the shared progress sheet time to appear before handing off to Android.
+                delay(300)
+                if (viewModel.installing.value !== attempt) return@launch
+                if (!autoDeleteInstalledPackage || !item.fileName.endsWith(".apk", ignoreCase = true)) {
+                    openDownload(context, item)
+                } else if (!openDownloadForInstall(context, item, viewModel, attempt, launchSystemInstaller)) {
+                    return@launch
                 }
+                delay(1200)
+                return@launch
             }
+            val result = withContext(Dispatchers.IO) { installDownloadWithRoot(context, item) }
+            Toast.makeText(
+                context,
+                context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
+                Toast.LENGTH_SHORT
+            ).show()
+            if (result.isFailure) return@launch
+        } finally {
+            viewModel.finishInstalling(attempt)
         }
+        onInstalled()
+        cleanUpInstalledDownload(context.applicationContext, item)
     }
-    val filter = android.content.IntentFilter(android.content.Intent.ACTION_PACKAGE_ADDED)
-        .apply { addDataScheme("package") }
-    runCatching {
-        androidx.core.content.ContextCompat.registerReceiver(
-            appContext,
-            receiver,
-            filter,
-            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
-        )
+}
+
+@Suppress("DEPRECATION") // The system confirmation UI can report the outcome of this specific APK.
+private fun openDownloadForInstall(
+    context: Context,
+    item: DownloadEntity,
+    viewModel: BrowserViewModel,
+    progress: BrowserViewModel.InstallProgress,
+    launch: (Intent) -> Unit
+): Boolean {
+    if (viewModel.pendingSystemInstall != null) return false
+    val uri = downloadOpenUri(context, item) ?: return false
+    val intent = Intent(Intent.ACTION_INSTALL_PACKAGE)
+        .setDataAndType(uri, "application/vnd.android.package-archive")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+    // Only trust a system installer to authorize deletion of a download.
+    val handler = context.packageManager.queryIntentActivities(
+        intent, PackageManager.MATCH_SYSTEM_ONLY or PackageManager.MATCH_DEFAULT_ONLY
+    ).firstOrNull()?.activityInfo
+    if (handler == null) {
+        openDownload(context, item)
+        return true
+    }
+    intent.component = ComponentName(handler.packageName, handler.name)
+    viewModel.pendingSystemInstall = BrowserViewModel.SystemInstall(item, progress)
+    var launched = false
+    try {
+        launch(intent)
+        launched = true
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, R.string.toast_no_file_app, Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(context, R.string.toast_allow_unknown, Toast.LENGTH_SHORT).show()
+    } finally {
+        if (!launched) viewModel.pendingSystemInstall = null
+    }
+    return launched
+}
+
+private suspend fun cleanUpInstalledDownload(context: Context, item: DownloadEntity) {
+    if (!isInstallableArchive(item.fileName)) return
+    val cleanedUp = try {
+        if (!SettingsStore(context).settings.first().autoDeleteInstalledPackage) return
+        withContext(Dispatchers.IO) {
+            if (!item.ownsTarget || !DownloadTarget.delete(context, Uri.parse(item.targetUri))) {
+                return@withContext false
+            }
+            com.zex.zexbrowse.data.BrowserDatabase.create(context).downloadDao().delete(item.id)
+            true
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (failure: Exception) {
+        android.util.Log.w("InstallDownload", "Could not complete automatic installer cleanup", failure)
+        false
+    }
+    if (!cleanedUp) {
+        Toast.makeText(context, R.string.install_cleanup_failed, Toast.LENGTH_LONG).show()
     }
 }
 
@@ -5527,17 +5559,20 @@ private fun openUpdateApk(context: android.content.Context, file: java.io.File) 
     }
 }
 
-private fun openDownload(context: android.content.Context, item: DownloadEntity) {
+private fun downloadOpenUri(context: Context, item: DownloadEntity): Uri? {
     val source = Uri.parse(item.targetUri)
-    val uri = if (source.scheme == "file") {
-        val file = runCatching {
-            DownloadTarget.checkedFile(java.io.File(context.filesDir, "downloads"), java.io.File(source.path.orEmpty()))
-        }.getOrElse {
-            Toast.makeText(context, context.getString(R.string.dl_err_cannot_read), Toast.LENGTH_SHORT).show()
-            return
-        }
+    if (source.scheme != "file") return source
+    return runCatching {
+        val file = DownloadTarget.checkedFile(File(context.filesDir, "downloads"), File(source.path.orEmpty()))
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-    } else source
+    }.getOrElse {
+        Toast.makeText(context, R.string.dl_err_cannot_read, Toast.LENGTH_SHORT).show()
+        null
+    }
+}
+
+private fun openDownload(context: Context, item: DownloadEntity) {
+    val uri = downloadOpenUri(context, item) ?: return
     val isApk = item.fileName.endsWith(".apk", true)
     val type = downloadMimeType(item.fileName)
     val action = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
