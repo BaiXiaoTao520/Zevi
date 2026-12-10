@@ -4589,6 +4589,12 @@ private fun BrowserScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                TextButton(
+                    onClick = { viewModel.setInstalling(null) },
+                    modifier = Modifier.align(Alignment.End)
+                ) {
+                    Text(stringResource(R.string.s071))
+                }
             }
         }
     }
