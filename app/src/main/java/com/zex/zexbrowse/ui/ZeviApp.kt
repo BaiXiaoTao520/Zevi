@@ -4581,12 +4581,20 @@ private fun BrowserScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    stringResource(R.string.install_in_progress_title),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                // 文件名放在内容区，作为安装对象的具体说明，不占标题行
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        stringResource(R.string.install_in_progress_title),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                }
+                // 文件名放在进度条上方，先说明装的是哪个包
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.medium,
@@ -4599,6 +4607,7 @@ private fun BrowserScreen(
                         modifier = Modifier.padding(12.dp)
                     )
                 }
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 TextButton(
                     onClick = { viewModel.setInstalling(null) },
                     modifier = Modifier.align(Alignment.End)
