@@ -111,6 +111,7 @@
     <string name="install_sheet_title">安裝（%1$s）</string>
     <string name="install_sheet_body">你確定要安裝此應用程式嗎？</string>
     <string name="install_button">安裝</string>
+    <string name="install_in_progress_title">正在安裝</string>
     <string name="install_started">正在安裝 %1$s</string>
     <string name="install_success">%1$s 安裝成功</string>
     <string name="install_failed">%1$s 安裝失敗</string>

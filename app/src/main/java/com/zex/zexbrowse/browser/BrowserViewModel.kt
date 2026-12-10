@@ -345,6 +345,14 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         selected?.let { tab -> runCatching { runtime.webExtensionController.setTabActive(tab.session, true) } }
     }
 
+    /** 正在安装的应用名；非空时界面显示「正在安装」面板 */
+    private val _installingName = MutableStateFlow<String?>(null)
+    val installingName = _installingName.asStateFlow()
+
+    fun setInstalling(name: String?) {
+        _installingName.value = name
+    }
+
     fun newTab(incognito: Boolean = false, initialUrl: String? = null): GeckoSession {
         val (session, id) = createSession(incognito)
         _tabs.value = _tabs.value + BrowserTab(id, session, incognito); _selectedId.value = id

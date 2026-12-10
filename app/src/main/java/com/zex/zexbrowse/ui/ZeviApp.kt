@@ -2804,7 +2804,7 @@ private fun RecommendCategoryScreen(
             downloads = browserViewModel.downloads,
             downloadId = downloadId,
             onInstall = { record ->
-                installDownloadEntry(context, record, rootSilentInstall, scope) {
+                installDownloadEntry(context, record, rootSilentInstall, scope, browserViewModel::setInstalling) {
                     if (downloadId == record.id) {
                         downloadingApp = null
                         downloadId = null
@@ -4562,6 +4562,30 @@ private fun BrowserScreen(
     // 正在展示的护盾说明
     var securityDetail by remember { mutableStateOf<Pair<String, SecurityScanner.RiskAssessment>?>(null) }
     DocumentPromptHost(viewModel)
+    // 安装进行中的面板：安装器是异步的，这里用不确定态进度条表示「正在进行」
+    val installingName by viewModel.installingName.collectAsState()
+    installingName?.let { name ->
+        ModalBottomSheet(
+            onDismissRequest = { viewModel.setInstalling(null) },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ) {
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Text(
+                    stringResource(R.string.install_in_progress_title),
+                    style = MaterialTheme.typography.titleMedium
+                )
+                Text(
+                    name,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+        }
+    }
     DisposableEffect(viewModel) {
         val alertHandler: (AlertPromptData, (Boolean, String?) -> Unit) -> Unit = { data, callback ->
             finishAlert(false, null)
@@ -5179,7 +5203,7 @@ private fun DownloadsScreen(viewModel: BrowserViewModel, rootSilentInstall: Bool
         val name = originalFileName(item.fileName, item.id)
         InstallConfirmSheet(
             name = name,
-            onConfirm = { installDownloadEntry(context, item, rootSilentInstall, scope) },
+            onConfirm = { installDownloadEntry(context, item, rootSilentInstall, scope, viewModel::setInstalling) },
             onDismiss = { installTarget = null }
         )
     }
@@ -5344,23 +5368,31 @@ private fun installDownloadEntry(
     item: DownloadEntity,
     rootSilentInstall: Boolean,
     scope: kotlinx.coroutines.CoroutineScope,
+    onInstalling: (String?) -> Unit = {},
     onInstalled: () -> Unit = {}
 ) {
+    val name = originalFileName(item.fileName, item.id)
     if (!rootSilentInstall) {
         // 系统安装器不回传结果，改用「包已安装」广播判断成功后再清理
         scheduleCleanupAfterSystemInstall(context, item, scope)
+        // 系统安装器接管后由系统界面显示进度，这里短暂显示后收起，避免一直挂着
+        onInstalling(name)
+        scope.launch {
+            kotlinx.coroutines.delay(1500)
+            onInstalling(null)
+        }
         openDownload(context, item)
         return
     }
-    val name = originalFileName(item.fileName, item.id)
     scope.launch {
-        Toast.makeText(context, context.getString(R.string.install_started, name), Toast.LENGTH_SHORT).show()
+        onInstalling(name)
         val result = withContext(Dispatchers.IO) { installDownloadWithRoot(context, item) }
         Toast.makeText(
             context,
             context.getString(if (result.isSuccess) R.string.install_success else R.string.install_failed, name),
             Toast.LENGTH_SHORT
         ).show()
+        onInstalling(null)
         if (result.isFailure) return@launch
         onInstalled()
 

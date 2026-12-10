@@ -111,6 +111,7 @@
     <string name="install_sheet_title">Install (%1$s)</string>
     <string name="install_sheet_body">Are you sure you want to install this app?</string>
     <string name="install_button">Install</string>
+    <string name="install_in_progress_title">Installing</string>
     <string name="install_started">Installing %1$s</string>
     <string name="install_success">%1$s installed</string>
     <string name="install_failed">%1$s failed to install</string>
