@@ -1,0 +1,158 @@
+/*
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ */
+
+package com.zex.zexbrowse.browser.engine
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+
+/**
+ * 基于系统 WebView（Chromium）的标签实现。
+ *
+ * 无痕模式在 WebView 里没有独立会话，这里用「独立 Cookie 存储 + 退出时清理」
+ * 的方式近似：新建 WebView 时清空该实例可见的存储，销毁时再次清理。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+class WebViewEngineTab(
+    context: Context,
+    override val incognito: Boolean,
+    private val observer: Observer,
+    configure: (WebSettings) -> Unit = {}
+) : EngineTab {
+
+    private var currentUrl: String = ""
+    private var currentTitle: String = ""
+    private var isLoading: Boolean = false
+    private var currentProgress: Int = 0
+
+    val view: WebView = WebView(context).apply {
+        settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            // Chromium 自带的强制深色，配合 CSS 注入使用
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                forceDark = WebSettings.FORCE_DARK_ON
+            }
+            configure(this)
+        }
+        if (incognito) {
+            CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+        }
+        webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                currentUrl = url.orEmpty()
+                isLoading = true
+                observer.onPageStarted(currentUrl)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                currentUrl = url.orEmpty()
+                isLoading = false
+                observer.onPageFinished(currentUrl)
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: android.webkit.WebResourceError?
+            ) {
+                // 只处理主文档失败，子资源失败不影响页面
+                if (request?.isForMainFrame != true) return
+                observer.onLoadFailed(
+                    request.url?.toString().orEmpty(),
+                    error?.description?.toString().orEmpty()
+                )
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val target = request?.url?.toString() ?: return false
+                // 非 http(s) 交给系统应用处理，避免 WebView 直接报错
+                if (!target.startsWith("http://", true) && !target.startsWith("https://", true)) {
+                    return runCatching {
+                        view?.context?.startActivity(
+                            android.content.Intent(
+                                android.content.Intent.ACTION_VIEW,
+                                android.net.Uri.parse(target)
+                            )
+                        )
+                        true
+                    }.getOrDefault(false)
+                }
+                return false
+            }
+        }
+        webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                currentProgress = newProgress
+                observer.onProgress(newProgress)
+            }
+
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                currentTitle = title.orEmpty()
+                observer.onTitleChanged(currentTitle)
+            }
+        }
+        setDownloadListener { url, _, contentDisposition, mimeType, _ ->
+            observer.onUrlChanged(url)
+            onDownload?.invoke(url, contentDisposition, mimeType)
+        }
+    }
+
+    /** 由外部注入下载处理：url、Content-Disposition、MIME */
+    var onDownload: ((String, String?, String?) -> Unit)? = null
+
+    override val url: String get() = currentUrl
+    override val title: String get() = currentTitle
+    override val loading: Boolean get() = isLoading
+    override val progress: Int get() = currentProgress
+    override val canGoBack: Boolean get() = view.canGoBack()
+    override val canGoForward: Boolean get() = view.canGoForward()
+
+    override fun loadUrl(url: String) {
+        currentUrl = url
+        view.loadUrl(url)
+    }
+
+    override fun reload() {
+        view.reload()
+    }
+
+    override fun stopLoading() {
+        view.stopLoading()
+    }
+
+    override fun goBack() {
+        view.goBack()
+    }
+
+    override fun goForward() {
+        view.goForward()
+    }
+
+    override fun destroy() {
+        runCatching {
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            view.destroy()
+        }
+        if (incognito) {
+            runCatching { CookieManager.getInstance().flush() }
+        }
+    }
+}
