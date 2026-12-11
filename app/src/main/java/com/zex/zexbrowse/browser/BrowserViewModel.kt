@@ -1486,8 +1486,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             // 统一交给调用方回首页，避免停在被拦地址上
             update(tab.id) { it.copy(fakeSite = null) }
             onHome()
+        } else if (tab.engine != null) {
+            tab.engine.goBack()
         } else tab.session.goBack()
-    }; fun forward() { selected?.session?.goForward() }
+    }; fun forward() {
+        val tab = selected ?: return
+        if (tab.engine != null) tab.engine.goForward() else tab.session.goForward()
+    }
 
     /**
      * 该地址所属的搜索引擎是否已被用户确认过。
@@ -1522,6 +1527,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         val tab = selected ?: return
         // 假冒站点：刷新不重发，保持禁止访问页
         if (tab.fakeSite != null) return
+        // 已切到 Chromium 内核的标签直接刷新自身，其余流程仍走 Gecko
+        if (tab.engine != null) {
+            tab.engine.reload()
+            return
+        }
         // 国内搜索引擎：不能走 session.reload()（会把地址重新发一次而绕过确认），
         // 而是重新走 load，由它再次弹确认页。
         if (tab.restrictedEngine != null) {
@@ -1550,7 +1560,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
     }
     /** 立即停止当前标签的加载（用于加载中的工具栏按钮，避免用户卡在加载状态） */
-    fun stopLoading() { selected?.session?.stop() }
+    fun stopLoading() {
+        val tab = selected ?: return
+        if (tab.engine != null) tab.engine.stopLoading() else tab.session.stop()
+    }
     /**
      * 加入下载队列（与网页下载、外链下载同一套后台下载体系）。
      * 下载记录 id 通过 [onEnqueued] 回调返回，便于调用方跟踪进度（不阻塞界面线程）。
