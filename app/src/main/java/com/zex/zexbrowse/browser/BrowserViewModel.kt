@@ -368,9 +368,34 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _installing.compareAndSet(attempt, null)
     }
 
+    /**
+     * 是否用 Chromium（WebView）内核承载新标签。
+     *
+     * 迁移期默认关闭：功能尚未全部迁到 [com.zex.zexbrowse.browser.engine.EngineTab]，
+     * 打开后该标签的导航、下载、错误页等仍读 Gecko 会话，会出现「网页能看、功能不对」的状态。
+     * 等第 4 阶段功能迁移完成再置为 true。
+     */
+    var useChromiumEngine: Boolean = false
+
     fun newTab(incognito: Boolean = false, initialUrl: String? = null): GeckoSession {
         val (session, id) = createSession(incognito)
-        _tabs.value = _tabs.value + BrowserTab(id, session, incognito); _selectedId.value = id
+        val engine = if (useChromiumEngine) {
+            runCatching {
+                com.zex.zexbrowse.browser.engine.WebViewEngineTab(
+                    getApplication(),
+                    incognito,
+                    object : com.zex.zexbrowse.browser.engine.EngineTab.Observer {
+                        override fun onPageStarted(url: String) = update(id) { it.copy(url = url, loading = true) }
+                        override fun onPageFinished(url: String) = update(id) { it.copy(url = url, loading = false, progress = 100) }
+                        override fun onProgress(progress: Int) = update(id) { it.copy(progress = progress) }
+                        override fun onTitleChanged(title: String) = update(id) { it.copy(title = title) }
+                        override fun onUrlChanged(url: String) = update(id) { it.copy(url = url) }
+                    }
+                )
+            }.getOrNull()
+        } else null
+        _tabs.value = _tabs.value + BrowserTab(id, session, incognito, engine = engine); _selectedId.value = id
+        engine?.let { tab -> initialUrl?.let { tab.loadUrl(normalize(it)) } }
         session.open(runtime)
         if (initialUrl != null) {
             pendingInitialLoads[id] = normalize(initialUrl)
