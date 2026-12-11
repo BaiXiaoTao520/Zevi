@@ -811,6 +811,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     android.util.Log.d("ZexIntent", "ignoreNonFileResponse uri=${response.uri} type=${response.headers["Content-Type"]}")
                     return
                 }
+                // blob: 地址由网页脚本在内存里生成，无法用 OkHttp 重新请求；
+                // Gecko 已经把内容放在 response.body 里，直接落盘即可
+                if (response.uri.startsWith("blob:", ignoreCase = true)) {
+                    saveBlobResponse(response)
+                    return
+                }
                 pendingDownloads[id] = response.uri
                 clearPending(id)
                 notifyExternalDownload(response.uri)
@@ -1585,6 +1591,49 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 2. 文件名没有扩展名、或扩展名本身就是网页类型 → 不是真文件；
      * 3. 其余保持原有行为（当作下载）。
      */
+    /**
+     * 把 blob: 下载直接写入下载目录。
+     *
+     * 这类地址是网页用 URL.createObjectURL 生成的，只存在于当前页面内存中，
+     * 交给下载队列用 HTTP 重新请求必然失败（Expected URL scheme 'http' or 'https'）。
+     * Gecko 已在 response.body 里给出内容，这里同步读出来写成文件并记一条已完成记录。
+     */
+    private fun saveBlobResponse(response: WebResponse) {
+        val disposition = response.headers["Content-Disposition"].orEmpty()
+        val suggested = DownloadFileName.fromContentDisposition(disposition)
+        // 去掉文件名里的非法字符，避免写入失败或目录穿越
+        val name = (suggested ?: "download-${System.currentTimeMillis()}")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .take(120)
+            .ifBlank { "download-${System.currentTimeMillis()}" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val dir = File(application.filesDir, "downloads").apply { mkdirs() }
+            val target = File(dir, name)
+            val bytes = runCatching {
+                response.body?.use { input -> target.outputStream().use { input.copyTo(it) } }
+                target.length()
+            }.getOrNull()
+            if (bytes == null || bytes <= 0L) {
+                runCatching { target.delete() }
+                android.util.Log.w("ZexDownload", "blob 下载写入失败 uri=${response.uri}")
+                return@launch
+            }
+            database.downloadDao().save(
+                DownloadEntity(
+                    id = java.util.UUID.randomUUID().toString(),
+                    fileName = name,
+                    sourceUrl = response.uri,
+                    targetUri = "file://${target.absolutePath}",
+                    status = "completed",
+                    progress = 100,
+                    downloadedBytes = bytes,
+                    totalBytes = bytes,
+                    ownsTarget = true
+                )
+            )
+        }
+    }
+
     private fun isRealFileDownload(response: WebResponse): Boolean {
         val contentType = response.headers["Content-Type"].orEmpty().lowercase()
         // 网页优先判掉，不能因为带了 filename 就当成下载
