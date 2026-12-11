@@ -4734,7 +4734,15 @@ private fun BrowserScreen(
                     DisposableEffect(selectedTab.id, settings.hardwareAcceleration) {
                         onDispose { viewModel.onSessionDetached(selectedTab.id) }
                     }
-                    key(settings.hardwareAcceleration) {
+                    // 迁移期分支：标签挂了 Chromium 引擎就用 WebView 渲染，
+                    // 否则保持原来的 GeckoView 路径，行为完全不变
+                    val engineTab = selectedTab.engine as? com.zex.zexbrowse.browser.engine.WebViewEngineTab
+                    if (engineTab != null) {
+                        com.zex.zexbrowse.browser.engine.EngineWebView(
+                            tab = engineTab,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else key(settings.hardwareAcceleration) {
                         AndroidView(
                             factory = { ctx ->
                                 GeckoView(ctx).apply {
