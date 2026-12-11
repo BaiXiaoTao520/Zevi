@@ -465,7 +465,7 @@
     <string name="toolbox_darkreader_unavailable">Force dark mode is off. Enable it in Settings first.</string>
     <string name="toolbox_darkreader_light_only">This setting is unavailable in light mode. Switch to dark mode first.</string>
     <string name="toolbox_darkreader_no_page">The extension is not ready yet. Please try again later.</string>
-    <string name="s402">This project is open source under the Mozilla Public License 2.0 (MPL-2.0). GeckoView and related components follow Mozilla\'s respective licenses. Jetpack Compose, Material 3 and AndroidX libraries follow their own licenses.</string>
+    <string name="s402">This project is released under the Apache License 2.0. The browser engine is based on Android WebView (Chromium). The bundled Dark Reader extension remains under its own Mozilla Public License 2.0, copyright its authors. Jetpack Compose, Material 3 and AndroidX follow their respective licenses.</string>
     <string name="s403">GitHub repository</string>
     <string name="about_github_sub">Open on GitHub</string>
     <string name="about_contributors_sub">See who contributed to this project</string>
