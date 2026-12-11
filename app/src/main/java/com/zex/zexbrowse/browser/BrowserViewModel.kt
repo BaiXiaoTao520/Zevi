@@ -402,7 +402,10 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                         override fun onUrlChanged(url: String) = update(id) { it.copy(url = url) }
                     }
                 )
-            }.getOrNull()
+            }.getOrNull()?.also { engineTab ->
+                // WebView 的下载回调接到现有下载管线，复用下载记录与进度面板
+                engineTab.onDownload = { url, _, _ -> notifyExternalDownload(url) }
+            }
         } else null
         _tabs.value = _tabs.value + BrowserTab(id, session, incognito, engine = engine); _selectedId.value = id
         engine?.let { tab -> initialUrl?.let { tab.loadUrl(normalize(it)) } }
