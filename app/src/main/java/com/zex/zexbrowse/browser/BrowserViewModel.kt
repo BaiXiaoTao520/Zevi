@@ -23,6 +23,9 @@ import com.zex.zexbrowse.data.CUSTOM_SEARCH_PREFIX
 import com.zex.zexbrowse.data.HistoryEntity
 import com.zex.zexbrowse.download.DownloadFileName
 import com.zex.zexbrowse.download.DownloadScheduler
+import com.zex.zexbrowse.download.InternalDownloadFiles
+import com.zex.zexbrowse.download.createInternalTarget
+import com.zex.zexbrowse.download.downloadTargetName
 import com.zex.zexbrowse.util.StorageCleanupResult
 import com.zex.zexbrowse.util.clearStorageDirectory
 import com.zex.zexbrowse.data.BrowserSettings
@@ -32,8 +35,11 @@ import com.zex.zexbrowse.data.SecurityScanner
 import com.zex.zexbrowse.data.SettingsStore
 import com.zex.zexbrowse.data.resolveCustomSearchTemplate
 import com.zex.zexbrowse.media.MediaPlaybackController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -812,6 +818,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     return
                 }
                 pendingDownloads[id] = response.uri
+                // blob: 地址由网页脚本在内存里生成，无法用 OkHttp 重新请求；
+                // Gecko 已经把内容放在 response.body 里，直接落盘即可
+                if (response.uri.startsWith("blob:", ignoreCase = true)) {
+                    saveBlobResponse(response)
+                    return
+                }
                 clearPending(id)
                 notifyExternalDownload(response.uri)
             }
@@ -1493,7 +1505,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         // 手动重试时先清掉待确认失败，避免旧计时器在新一次加载过程中再次弹出错误页
         cancelPendingFailure(tab.id)
-        val pending = pendingDownloads[tab.id]
+        // Blob responses are saved directly and cannot be replayed as an HTTP download.
+        val pending = pendingDownloads[tab.id]?.takeUnless { it.startsWith("blob:", ignoreCase = true) }
         val retryUrl = if (tab.failed) {
             tab.failedUrl.takeIf { it.isNotBlank() }
                 ?: lastRealUrls[tab.id]?.takeIf { tab.url.startsWith("about:") }
@@ -1585,6 +1598,65 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
      * 2. 文件名没有扩展名、或扩展名本身就是网页类型 → 不是真文件；
      * 3. 其余保持原有行为（当作下载）。
      */
+    /**
+     * 把 blob: 下载直接写入下载目录。
+     *
+     * 这类地址是网页用 URL.createObjectURL 生成的，只存在于当前页面内存中，
+     * 交给下载队列用 HTTP 重新请求必然失败（Expected URL scheme 'http' or 'https'）。
+     * Gecko 已在 response.body 里给出内容，这里同步读出来写成文件并记一条已完成记录。
+     */
+    private fun saveBlobResponse(response: WebResponse) {
+        val disposition = response.headers["Content-Disposition"].orEmpty()
+        val suggested = DownloadFileName.fromContentDisposition(disposition)
+        // 去掉文件名里的非法字符，避免写入失败或目录穿越
+        val name = (suggested ?: "download-${System.currentTimeMillis()}")
+            .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            .take(120)
+            .ifBlank { "download-${System.currentTimeMillis()}" }
+        viewModelScope.launch(Dispatchers.IO) {
+            val directory = File(getApplication<Application>().filesDir, "downloads")
+            val id = UUID.randomUUID().toString()
+            val targetName = downloadTargetName(name, id)
+            InternalDownloadFiles.whileUsing(File(directory, targetName)) {
+                var allocated: File? = null
+                var saved = false
+                try {
+                    val bytes = response.body?.use { input ->
+                        check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
+                        val target = createInternalTarget(directory, targetName)
+                        allocated = target
+                        target.outputStream().use { input.copyTo(it) }
+                    } ?: 0L
+                    check(bytes > 0L) { "Empty blob response" }
+                    ensureActive()
+                    // Keep the insert and the ownership handoff together if the scope is cancelled.
+                    withContext(NonCancellable) {
+                        database.downloadDao().save(
+                            DownloadEntity(
+                                id = id,
+                                fileName = name,
+                                sourceUrl = response.uri,
+                                targetUri = Uri.fromFile(checkNotNull(allocated)).toString(),
+                                status = "completed",
+                                progress = 100,
+                                downloadedBytes = bytes,
+                                totalBytes = bytes,
+                                ownsTarget = true
+                            )
+                        )
+                        saved = true
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    android.util.Log.w("ZexDownload", "blob 下载写入失败 uri=${response.uri}", error)
+                } finally {
+                    if (!saved) allocated?.let { runCatching { it.delete() } }
+                }
+            }
+        }
+    }
+
     private fun isRealFileDownload(response: WebResponse): Boolean {
         val contentType = response.headers["Content-Type"].orEmpty().lowercase()
         // 网页优先判掉，不能因为带了 filename 就当成下载
