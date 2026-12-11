@@ -38,6 +38,8 @@ class WebViewEngineTab(
     context: Context,
     override val incognito: Boolean,
     private val observer: Observer,
+    private val forceDarkPages: Boolean = true,
+    private val blockAds: Boolean = false,
     configure: (WebSettings) -> Unit = {}
 ) : EngineTab {
 
@@ -74,6 +76,26 @@ class WebViewEngineTab(
                 currentUrl = url.orEmpty()
                 isLoading = false
                 observer.onPageFinished(currentUrl)
+                if (forceDarkPages) {
+                    // 系统 forceDark 只处理浅色页面；站点自带浅色主题时补一层样式
+                    runCatching { view?.evaluateJavascript(DARK_CSS_SCRIPT, null) }
+                }
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): android.webkit.WebResourceResponse? {
+                if (!blockAds) return null
+                val host = request?.url?.host?.lowercase() ?: return null
+                if (AD_HOSTS.any { host == it || host.endsWith("." + it) }) {
+                    return android.webkit.WebResourceResponse(
+                        "text/plain",
+                        "utf-8",
+                        java.io.ByteArrayInputStream(ByteArray(0))
+                    )
+                }
+                return null
             }
 
             override fun onReceivedError(
@@ -194,6 +216,29 @@ class WebViewEngineTab(
 
     /** 由外部注入网页对话框：kind（0=alert 1=confirm 2=prompt）、消息、默认值、结果回调 */
     var onJsDialog: ((Int, String, String?, (Boolean, String?) -> Unit) -> Unit)? = null
+
+    private companion object {
+        /** 深色样式：基础背景与文字反色，跳过图片、视频、画布，避免破坏媒体内容 */
+        val DARK_CSS_SCRIPT: String = buildString {
+            append("(function(){")
+            append("if(document.getElementById('zevi-dark'))return;")
+            append("var s=document.createElement('style');s.id='zevi-dark';")
+            append("s.textContent=':root{color-scheme:dark !important}'")
+            append("+'html,body{background:#121212 !important;color:#e6e6e6 !important}'")
+            append("+'body *:not(img):not(video):not(canvas):not(svg):not(iframe){background-color:transparent !important;color:#e6e6e6 !important;border-color:#3a3a3a !important}'")
+            append("+'a{color:#8ab4f8 !important}';")
+            append("document.documentElement.appendChild(s);")
+            append("})();")
+        }
+
+        /** 常见广告与统计域名；按后缀匹配，不必逐个列出子域 */
+        val AD_HOSTS = listOf(
+            "doubleclick.net", "googlesyndication.com", "google-analytics.com",
+            "googletagmanager.com", "adservice.google.com", "ads.yahoo.com",
+            "amazon-adsystem.com", "taboola.com", "outbrain.com", "criteo.com",
+            "scorecardresearch.com", "quantserve.com", "adnxs.com", "moatads.com"
+        )
+    }
 
     override val url: String get() = currentUrl
     override val title: String get() = currentTitle
