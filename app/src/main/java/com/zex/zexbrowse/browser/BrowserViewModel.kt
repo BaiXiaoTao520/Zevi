@@ -23,6 +23,9 @@ import com.zex.zexbrowse.data.CUSTOM_SEARCH_PREFIX
 import com.zex.zexbrowse.data.HistoryEntity
 import com.zex.zexbrowse.download.DownloadFileName
 import com.zex.zexbrowse.download.DownloadScheduler
+import com.zex.zexbrowse.download.InternalDownloadFiles
+import com.zex.zexbrowse.download.createInternalTarget
+import com.zex.zexbrowse.download.downloadTargetName
 import com.zex.zexbrowse.util.StorageCleanupResult
 import com.zex.zexbrowse.util.clearStorageDirectory
 import com.zex.zexbrowse.data.BrowserSettings
@@ -32,8 +35,11 @@ import com.zex.zexbrowse.data.SecurityScanner
 import com.zex.zexbrowse.data.SettingsStore
 import com.zex.zexbrowse.data.resolveCustomSearchTemplate
 import com.zex.zexbrowse.media.MediaPlaybackController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -811,13 +817,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     android.util.Log.d("ZexIntent", "ignoreNonFileResponse uri=${response.uri} type=${response.headers["Content-Type"]}")
                     return
                 }
+                pendingDownloads[id] = response.uri
                 // blob: 地址由网页脚本在内存里生成，无法用 OkHttp 重新请求；
                 // Gecko 已经把内容放在 response.body 里，直接落盘即可
                 if (response.uri.startsWith("blob:", ignoreCase = true)) {
                     saveBlobResponse(response)
                     return
                 }
-                pendingDownloads[id] = response.uri
                 clearPending(id)
                 notifyExternalDownload(response.uri)
             }
@@ -1499,7 +1505,8 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         // 手动重试时先清掉待确认失败，避免旧计时器在新一次加载过程中再次弹出错误页
         cancelPendingFailure(tab.id)
-        val pending = pendingDownloads[tab.id]
+        // Blob responses are saved directly and cannot be replayed as an HTTP download.
+        val pending = pendingDownloads[tab.id]?.takeUnless { it.startsWith("blob:", ignoreCase = true) }
         val retryUrl = if (tab.failed) {
             tab.failedUrl.takeIf { it.isNotBlank() }
                 ?: lastRealUrls[tab.id]?.takeIf { tab.url.startsWith("about:") }
@@ -1607,30 +1614,46 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             .take(120)
             .ifBlank { "download-${System.currentTimeMillis()}" }
         viewModelScope.launch(Dispatchers.IO) {
-            val dir = File(application.filesDir, "downloads").apply { mkdirs() }
-            val target = File(dir, name)
-            val bytes = runCatching {
-                response.body?.use { input -> target.outputStream().use { input.copyTo(it) } }
-                target.length()
-            }.getOrNull()
-            if (bytes == null || bytes <= 0L) {
-                runCatching { target.delete() }
-                android.util.Log.w("ZexDownload", "blob 下载写入失败 uri=${response.uri}")
-                return@launch
+            val directory = File(getApplication<Application>().filesDir, "downloads")
+            val id = UUID.randomUUID().toString()
+            val targetName = downloadTargetName(name, id)
+            InternalDownloadFiles.whileUsing(File(directory, targetName)) {
+                var allocated: File? = null
+                var saved = false
+                try {
+                    val bytes = response.body?.use { input ->
+                        check(directory.isDirectory || directory.mkdirs() || directory.isDirectory)
+                        val target = createInternalTarget(directory, targetName)
+                        allocated = target
+                        target.outputStream().use { input.copyTo(it) }
+                    } ?: 0L
+                    check(bytes > 0L) { "Empty blob response" }
+                    ensureActive()
+                    // Keep the insert and the ownership handoff together if the scope is cancelled.
+                    withContext(NonCancellable) {
+                        database.downloadDao().save(
+                            DownloadEntity(
+                                id = id,
+                                fileName = name,
+                                sourceUrl = response.uri,
+                                targetUri = Uri.fromFile(checkNotNull(allocated)).toString(),
+                                status = "completed",
+                                progress = 100,
+                                downloadedBytes = bytes,
+                                totalBytes = bytes,
+                                ownsTarget = true
+                            )
+                        )
+                        saved = true
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    android.util.Log.w("ZexDownload", "blob 下载写入失败 uri=${response.uri}", error)
+                } finally {
+                    if (!saved) allocated?.let { runCatching { it.delete() } }
+                }
             }
-            database.downloadDao().save(
-                DownloadEntity(
-                    id = java.util.UUID.randomUUID().toString(),
-                    fileName = name,
-                    sourceUrl = response.uri,
-                    targetUri = "file://${target.absolutePath}",
-                    status = "completed",
-                    progress = 100,
-                    downloadedBytes = bytes,
-                    totalBytes = bytes,
-                    ownsTarget = true
-                )
-            )
         }
     }
 
