@@ -117,6 +117,26 @@ class WebViewEngineTab(
                 currentTitle = title.orEmpty()
                 observer.onTitleChanged(currentTitle)
             }
+
+            // 网页里的 <input type="file">：交给界面层拉起系统选择器，
+            // 选完把 Uri 回传给 WebView，图片/视频/音频/任意文件都走这里
+            override fun onShowFileChooser(
+                webView: WebView?,
+                filePathCallback: android.webkit.ValueCallback<Array<android.net.Uri>>?,
+                fileChooserParams: FileChooserParams?
+            ): Boolean {
+                val handler = onFileChooser ?: return false
+                val mimes = fileChooserParams?.acceptTypes
+                    ?.filter { it.isNotBlank() }
+                    ?.toTypedArray()
+                    ?.takeIf { it.isNotEmpty() }
+                val multiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                handler(mimes, multiple) { uris ->
+                    // 无论选中与否都要回调一次，否则网页的上传按钮会一直转圈
+                    runCatching { filePathCallback?.onReceiveValue(uris) }
+                }
+                return true
+            }
         }
         setDownloadListener { url, _, contentDisposition, mimeType, _ ->
             observer.onUrlChanged(url)
@@ -126,6 +146,9 @@ class WebViewEngineTab(
 
     /** 由外部注入下载处理：url、Content-Disposition、MIME */
     var onDownload: ((String, String?, String?) -> Unit)? = null
+
+    /** 由外部注入文件选择：mimeTypes、是否多选、结果回调（取消传 null） */
+    var onFileChooser: ((Array<String>?, Boolean, (Array<android.net.Uri>?) -> Unit) -> Unit)? = null
 
     override val url: String get() = currentUrl
     override val title: String get() = currentTitle

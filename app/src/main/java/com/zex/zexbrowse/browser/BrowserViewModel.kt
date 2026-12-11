@@ -405,6 +405,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }.getOrNull()?.also { engineTab ->
                 // WebView 的下载回调接到现有下载管线，复用下载记录与进度面板
                 engineTab.onDownload = { url, _, _ -> notifyExternalDownload(url) }
+                // 网页上传文件复用同一套系统选择器处理器
+                engineTab.onFileChooser = { mimes, multiple, callback ->
+                    val handler = filePickerHandler
+                    if (handler != null) handler(mimes, multiple, callback) else callback(null)
+                }
             }
         } else null
         _tabs.value = _tabs.value + BrowserTab(id, session, incognito, engine = engine); _selectedId.value = id
