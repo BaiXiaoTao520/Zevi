@@ -23,6 +23,8 @@ import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebViewClient
 
 /**
@@ -118,6 +120,46 @@ class WebViewEngineTab(
                 observer.onTitleChanged(currentTitle)
             }
 
+            // 网页的 alert / confirm / prompt：转交界面层弹统一对话框，
+            // 不实现时 WebView 会静默丢弃，表现为点了按钮没有任何反应
+            override fun onJsAlert(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                val handler = onJsDialog ?: return false
+                handler(0, message.orEmpty(), null) { _, _ -> runCatching { result?.confirm() } }
+                return true
+            }
+
+            override fun onJsConfirm(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                result: JsResult?
+            ): Boolean {
+                val handler = onJsDialog ?: return false
+                handler(1, message.orEmpty(), null) { ok, _ ->
+                    runCatching { if (ok) result?.confirm() else result?.cancel() }
+                }
+                return true
+            }
+
+            override fun onJsPrompt(
+                view: WebView?,
+                url: String?,
+                message: String?,
+                defaultValue: String?,
+                result: JsPromptResult?
+            ): Boolean {
+                val handler = onJsDialog ?: return false
+                handler(2, message.orEmpty(), defaultValue) { ok, input ->
+                    runCatching { if (ok) result?.confirm(input.orEmpty()) else result?.cancel() }
+                }
+                return true
+            }
+
             // 网页里的 <input type="file">：交给界面层拉起系统选择器，
             // 选完把 Uri 回传给 WebView，图片/视频/音频/任意文件都走这里
             override fun onShowFileChooser(
@@ -149,6 +191,9 @@ class WebViewEngineTab(
 
     /** 由外部注入文件选择：mimeTypes、是否多选、结果回调（取消传 null） */
     var onFileChooser: ((Array<String>?, Boolean, (Array<android.net.Uri>?) -> Unit) -> Unit)? = null
+
+    /** 由外部注入网页对话框：kind（0=alert 1=confirm 2=prompt）、消息、默认值、结果回调 */
+    var onJsDialog: ((Int, String, String?, (Boolean, String?) -> Unit) -> Unit)? = null
 
     override val url: String get() = currentUrl
     override val title: String get() = currentTitle

@@ -410,6 +410,20 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                     val handler = filePickerHandler
                     if (handler != null) handler(mimes, multiple, callback) else callback(null)
                 }
+                // alert / confirm / prompt 复用现有对话框
+                engineTab.onJsDialog = { kind, message, defaultInput, callback ->
+                    val handler = alertPromptHandler
+                    if (handler == null) {
+                        callback(false, null)
+                    } else {
+                        val type = when (kind) {
+                            0 -> AlertPromptKind.ALERT
+                            1 -> AlertPromptKind.CONFIRM
+                            else -> AlertPromptKind.TEXT
+                        }
+                        handler(AlertPromptData(message, type, defaultInput)) { ok, input -> callback(ok, input) }
+                    }
+                }
             }
         } else null
         _tabs.value = _tabs.value + BrowserTab(id, session, incognito, engine = engine); _selectedId.value = id
