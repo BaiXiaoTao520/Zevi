@@ -408,7 +408,7 @@ private val IncognitoBarBackground = Color(0xFF2A1B45)
 private val IncognitoTopBarColor = Color(0xFFEDE6FA)
 
 /** 联系我们的跳转地址 */
-private const val CONTACT_URL = "https://page1.visitor-chat.com/direct/44fdcd9819682cb0dea949b0952b39b1_ycy8mnb2ggxc"
+private const val CONTACT_URL = "https://vcnnh777kajg.feishu.cn/share/base/form/shrcne3WmOYE7OR3uaGx1qfkvyh"
 
 /** 书签序列化：每行「标题|网址」，与 DataStore 中的存储格式一致 */
 private fun encodeBookmarks(sites: List<QuickSite>): String =
